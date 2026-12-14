@@ -22,6 +22,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 from app import config
+from app.modules import audit
 from app.models.text_layer import TextLayer
 from app.modules.alignment import Alignment, align_page
 from app.modules.auth import Principal, caller
@@ -35,6 +36,7 @@ from app.modules.engine_selection.probe import probe_page
 from app.modules.engine_selection.selector import ChainDecision, select_chain_for
 from app.modules.vlm_reader import reader as vlm
 from app.modules.vlm_reader.client import ReaderUnavailable
+from app.modules.vlm_reader.engines import load_registry
 from app.modules.review_queue import enqueue_field_review, enqueue_new_template_needed, enqueue_spot_check
 from app.modules.template_store import get_template_version
 from app.modules.type_identification import identify_document_type
@@ -313,6 +315,7 @@ def process_page(
 
     if page_first is None and not identification.confirmed:
         queue_id = enqueue_new_template_needed(type_hint, identification.reason)
+        audit.record_now("extraction.unrecognised", audit.SYSTEM, requested_by=owner, queue_id=queue_id, reason=identification.reason)
         return PageResult(page_index=page_index, confirmed=False, reason=identification.reason, review_queue_id=queue_id)
 
     if page_first is not None:
@@ -417,6 +420,7 @@ def process_page(
         page_meta=page_meta,
         original_page=_original_record(original_page),
         owner=owner,
+        engine_config=_engine_config(extraction, page_first),
         # Values without a template box of their own are located among the page's words at review time: read those words once, here, so
         # opening the review queue does not start a Tesseract pass per document.
         page_words=evidence.words_record(review_image, page_first.words if page_first is not None else None) if page_first is not None or not field_boxes else None,
@@ -446,6 +450,20 @@ def process_page(
     )
 
 
+def _engine_config(extraction: PageExtraction, page_first) -> dict:
+    """The engines behind one stored result, for the audit trail: names, kinds and served models. Never their URLs or tokens."""
+    names = page_first.engines_used if page_first is not None else [extraction.engine] if extraction.engine else []
+    try:
+        specs = {s.name: s for s in load_registry().engines}
+    except ReaderUnavailable:
+        specs = {}
+    engines = [{"name": n, **({"kind": specs[n].kind, "model": specs[n].model, "role": specs[n].role} if n in specs else {})} for n in names]
+    return {
+        "reader": extraction.reader, "reader_mode": config.READER_MODE, "engines": engines,
+        "engines_down": page_first.engines_down if page_first is not None else [], "vlm_input": config.READER_VLM_INPUT,
+    }
+
+
 @router.post("/documents/process", response_model=ProcessDocumentResponse)
 async def process_document(
     file: UploadFile = File(...), type_hint: Optional[str] = Form(None), principal: Principal = Depends(caller),
@@ -455,6 +473,7 @@ async def process_document(
         pages, metadata, text_layers = prepare_document(buffer, file.filename, type_hint)
     except IngestionError as exc:
         raise HTTPException(status_code=422, detail={"reason_code": exc.reason_code, "message": str(exc)})
+    audit.record_now("document.upload", principal.owner, route="/documents/process", files=[audit.file_facts(buffer)], pages=metadata.page_count)
 
     page_results = [process_page(page_bytes, i, type_hint, text_layers[i], owner=principal.owner) for i, page_bytes in enumerate(pages)]
 

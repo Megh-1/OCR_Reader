@@ -51,22 +51,23 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("revoke-key").add_argument("id", type=int)
     sub.add_parser("list")
     args = ap.parse_args(argv)
+    actor = f"cli:{getpass.getuser()}"
 
     try:
         if args.command == "create-user":
-            auth.create_user(args.username, _ask_password(), args.role)
+            auth.create_user(args.username, _ask_password(), args.role, actor=actor)
             print(f"created {args.role} {args.username.lower()}")
         elif args.command == "set-password":
-            auth.set_password(args.username, _ask_password())
+            auth.set_password(args.username, _ask_password(), actor=actor)
             print("password changed; the user is signed out")
         elif args.command in ("disable-user", "enable-user"):
-            auth.set_user_active(args.username, args.command == "enable-user")
+            auth.set_user_active(args.username, args.command == "enable-user", actor=actor)
             print("done")
         elif args.command == "create-key":
-            key_id, value = auth.create_api_key(args.client, [s.strip() for s in args.scopes.split(",") if s.strip()], args.days)
+            key_id, value = auth.create_api_key(args.client, [s.strip() for s in args.scopes.split(",") if s.strip()], args.days, actor=actor)
             print(f"key {key_id} for {args.client.lower()} (shown once, store it in the client's secret store):\n{value}")
         elif args.command == "revoke-key":
-            auth.revoke_api_key(args.id)
+            auth.revoke_api_key(args.id, actor=actor)
             print("revoked")
         else:
             with SessionLocal() as session:

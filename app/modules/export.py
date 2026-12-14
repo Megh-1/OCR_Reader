@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
 from app.db import SessionLocal
+from app.modules import audit
 from app.modules.auth import Principal, caller
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.models.extraction_result import ExtractionResultRecord
@@ -89,6 +90,8 @@ def export_batch(batch_id: str, strict: bool = Query(True), principal: Principal
             documents.append({"filename": d.filename, "status": d.status, "error": d.error, "pages": pages})
 
     total = sum(counts.values())
+    audit.record_now("results.exported", principal.owner, batch_id=batch_id, strict=strict, documents=len(documents), result_ids=result_ids,
+                     fields=total, unverified=counts["unverified"])
     return {
         "batch_id": batch_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),

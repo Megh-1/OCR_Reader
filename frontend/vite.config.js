@@ -24,6 +24,7 @@ export default defineConfig({
       '/results': API_TARGET,
       '/documents': API_TARGET,
       '/auth': API_TARGET,
+      '/audit': API_TARGET,
     },
   },
 })

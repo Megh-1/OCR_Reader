@@ -4,7 +4,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app import config
-from app.modules import auth
+from app.modules import audit, auth
 
 from app.modules.batch import router as batch_router
 from app.modules.export import router as export_router
@@ -42,6 +42,7 @@ def health() -> dict:
 
 
 app.include_router(auth.router)
+app.include_router(audit.router)
 
 app.include_router(ingestion_router)
 app.include_router(template_router)

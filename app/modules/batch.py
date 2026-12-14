@@ -41,6 +41,7 @@ from app.config import (
     MAX_UPLOAD_BYTES,
 )
 from app.db import SessionLocal
+from app.modules import audit
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
@@ -137,6 +138,9 @@ def submit_batch(
             for i, (name, data) in enumerate(uploads)
         ]
         session.add_all(records)
+        # No file names: they often carry the AWB number, and the audit trail outlives the documents.
+        audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route="/documents/batch",
+                     files=[audit.file_facts(data) for _, data in uploads])
         session.commit()
         document_ids = [r.id for r in records]
 
@@ -278,7 +282,7 @@ def process_batch_document(document_id: int) -> None:
         attempt = record.attempts
         session.commit()
 
-    log.info("batch document %s (%s): attempt %d", document_id, filename, attempt)
+    log.info("batch document %s: attempt %d", document_id, attempt)
     try:
         _run(document_id, payload, filename, type_hint, owner)
     except IngestionError as exc:

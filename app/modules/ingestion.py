@@ -5,12 +5,14 @@ from typing import Optional
 
 import fitz
 import magic
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from PIL import Image, ImageOps
 
 from app.config import ALLOWED_MIME_TYPES, MAX_PAGES, MAX_UPLOAD_BYTES, PDF_RENDER_DPI
 from app.models.ingestion import IngestionMetadata
 from app.models.text_layer import TextLayer, TextWord
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.utils.geometry import pixels_to_relative_bbox
 
 router = APIRouter()
@@ -173,7 +175,7 @@ def ingest_file(
 
 
 @router.post("/ingest")
-async def ingest(file: UploadFile = File(...), type_hint: Optional[str] = Form(None)):
+async def ingest(file: UploadFile = File(...), type_hint: Optional[str] = Form(None), principal: Principal = Depends(caller)):
     buffer = await file.read()
     try:
         pages, metadata = ingest_file(buffer, filename=file.filename, type_hint=type_hint)
@@ -182,6 +184,7 @@ async def ingest(file: UploadFile = File(...), type_hint: Optional[str] = Form(N
             status_code=422,
             detail={"reason_code": exc.reason_code, "message": str(exc)},
         )
+    audit.record_now("document.upload", principal.owner, route="/ingest", files=[audit.file_facts(buffer)], pages=metadata.page_count)
 
     return {
         "metadata": metadata.model_dump(mode="json"),

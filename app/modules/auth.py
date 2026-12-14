@@ -30,6 +30,7 @@ from sqlalchemy import delete, select
 from app import config
 from app.db import SessionLocal
 from app.models.auth import ApiKeyRecord, SessionRecord, UserRecord
+from app.modules import audit
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -77,6 +78,7 @@ RULES: dict[tuple[str, str], Optional[str]] = {
     ("POST", "/review/bulk"): "review",
     ("POST", "/review/bulk-correct"): "review",
     ("POST", "/review/accept-agreed"): "review",
+    ("GET", "/audit"): "admin",
     ("POST", "/review/field-review"): "admin",
     ("POST", "/review/new-template-needed"): "admin",
     ("POST", "/review/clear"): "delete",
@@ -155,7 +157,7 @@ def _now() -> datetime:
 # ------------------------------------------------------------------------------------------------ accounts (used by scripts/manage_access.py)
 
 
-def create_user(username: str, password: str, role: str) -> int:
+def create_user(username: str, password: str, role: str, actor: str = audit.SYSTEM) -> int:
     username = username.strip().lower()
     if not username:
         raise ValueError("a username is required")
@@ -168,11 +170,12 @@ def create_user(username: str, password: str, role: str) -> int:
             raise ValueError(f"user {username!r} already exists")
         user = UserRecord(username=username, password_hash=hash_password(password), role=role, is_active=True, failed_logins=0, created_at=_now())
         session.add(user)
+        audit.record(session, "admin.user_created", actor, user=username, role=role)
         session.commit()
         return user.id
 
 
-def set_user_active(username: str, active: bool) -> None:
+def set_user_active(username: str, active: bool, actor: str = audit.SYSTEM) -> None:
     with SessionLocal() as session:
         user = session.scalar(select(UserRecord).where(UserRecord.username == username.strip().lower()))
         if user is None:
@@ -180,10 +183,11 @@ def set_user_active(username: str, active: bool) -> None:
         user.is_active, user.failed_logins, user.locked_until = active, 0, None
         if not active:
             session.execute(delete(SessionRecord).where(SessionRecord.user_id == user.id))
+        audit.record(session, "admin.user_enabled" if active else "admin.user_disabled", actor, user=user.username)
         session.commit()
 
 
-def set_password(username: str, password: str) -> None:
+def set_password(username: str, password: str, actor: str = audit.SYSTEM) -> None:
     """Also signs the user out everywhere."""
     if len(password) < config.PASSWORD_MIN_LENGTH:
         raise ValueError(f"the password must be at least {config.PASSWORD_MIN_LENGTH} characters")
@@ -193,10 +197,11 @@ def set_password(username: str, password: str) -> None:
             raise ValueError(f"no user {username!r}")
         user.password_hash, user.failed_logins, user.locked_until = hash_password(password), 0, None
         session.execute(delete(SessionRecord).where(SessionRecord.user_id == user.id))
+        audit.record(session, "admin.password_set", actor, user=user.username)
         session.commit()
 
 
-def create_api_key(client: str, scopes: list[str], days: Optional[int] = None) -> tuple[int, str]:
+def create_api_key(client: str, scopes: list[str], days: Optional[int] = None, actor: str = audit.SYSTEM) -> tuple[int, str]:
     """(key id, the key). The key is returned once and never stored."""
     client = client.strip().lower()
     if not client:
@@ -209,16 +214,19 @@ def create_api_key(client: str, scopes: list[str], days: Optional[int] = None) -
         row = ApiKeyRecord(client=client, key_hash=token_hash(key), scopes=sorted(set(scopes)), created_at=_now(),
                            expires_at=_now() + timedelta(days=days) if days else None)
         session.add(row)
+        session.flush()
+        audit.record(session, "admin.key_created", actor, key_id=row.id, client=client, scopes=row.scopes, days=days)
         session.commit()
         return row.id, key
 
 
-def revoke_api_key(key_id: int) -> None:
+def revoke_api_key(key_id: int, actor: str = audit.SYSTEM) -> None:
     with SessionLocal() as session:
         row = session.get(ApiKeyRecord, key_id)
         if row is None:
             raise ValueError(f"no API key {key_id}")
         row.revoked_at = row.revoked_at or _now()
+        audit.record(session, "admin.key_revoked", actor, key_id=row.id, client=row.client)
         session.commit()
 
 
@@ -288,6 +296,7 @@ def authorise(request: Request) -> None:
             raise HTTPException(status_code=403, detail="Missing or wrong CSRF token. Reload the page and sign in again.")
     if need != SIGNED_IN and need not in principal.permissions:
         log.warning("refused: %s (%s) may not %s %s", principal.owner, principal.role, *rule_key)
+        audit.record_now("access.refused", principal.owner, method=rule_key[0], route=rule_key[1])
         raise HTTPException(status_code=403, detail="Your role does not allow this.")
     request.state.principal = principal
 
@@ -340,6 +349,8 @@ def login(body: LoginRequest, response: Response) -> Me:
                 user.failed_logins += 1
                 if user.failed_logins >= config.LOGIN_MAX_FAILURES:
                     user.locked_until, user.failed_logins = now + timedelta(minutes=config.LOGIN_LOCK_MINUTES), 0
+            # A name that matches no account is not stored: people type passwords into that box.
+            audit.record(session, "auth.refused", f"user:{user.username}" if user else "user:?", locked=bool(user and user.locked_until))
             session.commit()
             log.warning("sign-in refused for user id %s", user.id if user else "unknown")
             raise HTTPException(status_code=401, detail=_REFUSED)
@@ -349,6 +360,7 @@ def login(body: LoginRequest, response: Response) -> Me:
         session.add(SessionRecord(token_hash=token_hash(token), user_id=user.id, csrf_token=csrf, created_at=now, last_seen_at=now,
                                   expires_at=now + timedelta(hours=config.SESSION_HOURS)))
         principal = Principal("user", user.username, user.role, ROLES.get(user.role, frozenset()), csrf_token=csrf)
+        audit.record(session, "auth.login", principal.owner)
         session.commit()
     response.set_cookie(SESSION_COOKIE, token, max_age=config.SESSION_HOURS * 3600, httponly=True, secure=config.SESSION_COOKIE_SECURE, samesite="strict", path="/")
     return _me(principal)
@@ -360,6 +372,7 @@ def logout(request: Request, response: Response) -> None:
     if token:
         with SessionLocal() as session:
             session.execute(delete(SessionRecord).where(SessionRecord.token_hash == token_hash(token)))
+            audit.record(session, "auth.logout", caller(request).owner)
             session.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
 

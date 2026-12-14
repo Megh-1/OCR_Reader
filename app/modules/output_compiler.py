@@ -27,6 +27,7 @@ from sqlalchemy import select
 
 from app.config import ORIGINAL_PAGE_JPEG_QUALITY, ORIGINAL_PAGE_MAX_LONG_EDGE_PX, REVIEW_IMAGE_JPEG_QUALITY, REVIEW_IMAGE_MAX_WIDTH
 from app.db import SessionLocal
+from app.modules import audit
 from app.modules.auth import Principal, caller
 from app.models.extraction_result import ExtractionResultRecord, PageOriginalRecord
 from app.models.review_queue import ReviewQueueRecord
@@ -68,7 +69,7 @@ def compile_output(template_id: str, version: int, validation_summary: Validatio
 
 def persist_result(
     compiled_result: CompiledResult, page_image: bytes | None = None, page_meta: dict | None = None, original_page: dict | None = None,
-    page_words: dict | None = None, owner: str | None = None,
+    page_words: dict | None = None, owner: str | None = None, engine_config: dict | None = None,
 ) -> int:
     """
     Inserts one log-entry row. Uses Pydantic's typed serialization
@@ -105,8 +106,26 @@ def persist_result(
         session.flush()
         if original_page is not None:
             session.add(PageOriginalRecord(extraction_result_id=record.id, **original_page))
+        _audit_extraction(session, record, compiled_result, engine_config or {})
         session.commit()
         return record.id
+
+
+def _audit_extraction(session, record: ExtractionResultRecord, compiled_result: CompiledResult, engine_config: dict) -> None:
+    """What read the page and with which settings, and what was approved on what grounds. No field values."""
+    auto, held = {}, {}
+    for field_id, f in compiled_result.fields.items():
+        if f.approval_tier == "auto":
+            auto[field_id] = {"basis": f.auto_basis or "rules", "engines": f.engines, "grounded": f.grounded,
+                              "field_associated": f.field_associated, "agreed": f.agreed}
+        else:
+            held[field_id] = {"tier": f.approval_tier, "reasons": f.reasons}
+    audit.record(
+        session, "extraction.completed", audit.SYSTEM, result_id=record.id, requested_by=record.owner, template_id=record.template_id,
+        template_version=record.template_version, template_matched=record.template_matched, status=record.overall_status,
+        engine_config=engine_config,
+    )
+    audit.record(session, "approval.decided", audit.SYSTEM, result_id=record.id, auto=auto, held=held)
 
 
 def make_review_render(image_bytes: bytes, max_width: int = REVIEW_IMAGE_MAX_WIDTH) -> bytes:
@@ -227,7 +246,7 @@ def get_result(result_id: int, principal: Principal = Depends(caller)) -> Compil
 
 
 @router.patch("/results/{result_id}/fields/{field_id}", response_model=FieldResult)
-def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate) -> FieldResult:
+def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate, principal: Principal = Depends(caller)) -> FieldResult:
     """
     Direct correction from the Results screen: writes a field's value on an already-persisted
     result, independent of the review queue - the field need never have been flagged (an `auto`
@@ -257,6 +276,10 @@ def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate) 
         record.fields = updated_fields
         from app.modules.engine_selection.store import record_label  # a person's correction is a label too
         record_label(session, record.template_id, record.template_version, record.id, field_id, body.value, machine_value, None)
+        audit.record(
+            session, "field.corrected" if body.value != machine_value else "field.confirmed", principal.owner, result_id=record.id,
+            field_id=field_id, previous=machine_value, new=body.value, via="results_screen",
+        )
 
         if not any(f["needs_review"] for f in updated_fields.values()):
             record.overall_status = "complete"

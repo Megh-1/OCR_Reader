@@ -286,7 +286,7 @@ def test_the_shipped_landmarks_are_printed_form_words_only():
     assert len(words) >= 60
     assert {"waybill", "consignees", "handling", "nature", "quantity"} <= words
     # nothing from the reference document's own identity may be in a committed file
-    assert not words & {"teamglobal", "kanekal", "ihsanullah", "amanatali", "bangalore", "dubai"}
+    assert not words & {"blueharbor", "kanekal", "ihsanullah", "amanatali", "bangalore", "dubai"}
 
 
 REAL = PROJECT_ROOT / "data" / "real_awb"
@@ -296,8 +296,8 @@ REAL = PROJECT_ROOT / "data" / "real_awb"
 @pytest.mark.parametrize(
     "relative",
     [
-        "Easy/176066913222025-02-26-16-44AWBUploadDocument.pdf",  # A4 text-native, a different printer from the reference
-        "Medium/057544027622025-01-30-09-49AWBUploadDocument.pdf",  # image-only scan
+        "Easy/*2025-02-26-16-44AWBUploadDocument.pdf",  # A4 text-native, a different printer from the reference
+        "Medium/*2025-01-30-09-49AWBUploadDocument.pdf",  # image-only scan
     ],
 )
 def test_real_waybills_that_were_refused_before_alignment_are_now_recognised(relative):
@@ -305,7 +305,8 @@ def test_real_waybills_that_were_refused_before_alignment_are_now_recognised(rel
     from scripts.seed_templates import AIR_WAYBILL, seed
 
     seed([AIR_WAYBILL])
-    pages, _meta, layers = pipeline.prepare_document((REAL / relative).read_bytes(), Path(relative).name, None)
+    found = next(REAL.glob(relative))
+    pages, _meta, layers = pipeline.prepare_document(found.read_bytes(), found.name, None)
     generic = preprocessing.preprocess_image(pages[0], deskew=layers[0] is None)
 
     result = identify_document_type(generic.image_bytes, type_hint="air_waybill")

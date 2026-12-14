@@ -14,7 +14,7 @@ def test_shipper_name_box_starts_below_the_printed_label_and_above_the_value():
     ink, unlike in the PDF text layer the box was first derived from. Measured on a
     200 DPI render of the waybill: label ink ends at y=0.0509, the value's ink
     starts at y=0.0545 (an 8 px gap). A top edge inside the label reads its lower
-    half into the value ("Shipper's Name and Address VTS TF AIR ..."); one inside
+    half into the value ("Shipper's Name and Address ZQX KM AIR ..."); one inside
     the value clips it. Pinned to the reason, not to a magic number."""
     top = next(f for f in AIR_WAYBILL.fields if f.id == "shipper_name").bbox[1]
     label_ink_bottom, value_ink_top = 0.0509, 0.0545
@@ -22,14 +22,14 @@ def test_shipper_name_box_starts_below_the_printed_label_and_above_the_value():
 
 
 def test_flight_date_regex_rejects_the_misread_that_was_accepted():
-    """"EKO565/27FEB" (letter O for the zero) was accepted at confidence up to 87, the most
+    """"EKO999/27FEB" (letter O for the zero) was accepted at confidence up to 87, the most
     confident wrong read on the synthetic corpus, when flight_date had no regex. The month is
     enumerated for the same reason the ID card's is."""
     pattern = next(f for f in AIR_WAYBILL.fields if f.id == "flight_date").validation_regex
 
-    assert re.fullmatch(pattern, "EK0565/27FEB")
-    assert re.fullmatch(pattern, "EKO565/27FEB") is None
-    assert re.fullmatch(pattern, "EK0565/27FE8") is None
+    assert re.fullmatch(pattern, "EK0999/27FEB")
+    assert re.fullmatch(pattern, "EKO999/27FEB") is None
+    assert re.fullmatch(pattern, "EK0999/27FE8") is None
 
 
 def test_only_awb_number_claims_a_checksum():
@@ -49,17 +49,17 @@ def test_only_awb_number_claims_a_checksum():
 # at 200 DPI page geometry - real measurements, not invented, so these tests don't need the
 # untracked fixture file to run.
 
-# "VTS TF AIR SYSTEMS PVT LTD" - shipper_name's own value line.
+# "ZQX KM AIR SYSTEMS PVT LTD" - shipper_name's own value line.
 _SHIPPER_VALUE_WORD = TextWord(text="LTD", bbox=(0.2811, 0.0518, 0.3065, 0.0640))
-# "SURVEY NO.13/1, KANEKAL VILLAGE" - shipper_address's first line, previously bled in.
+# "SURVEY NO.99/9, SAMPURA VILLAGE" - shipper_address's first line, previously bled in.
 _SHIPPER_ADDRESS_WORD = TextWord(text="SURVEY", bbox=(0.1062, 0.0631, 0.1590, 0.0754))
 
-# "VTS CLIMA LLC" - consignee_name's own value line.
+# "ZQX FRIGO LLC" - consignee_name's own value line.
 _CONSIGNEE_VALUE_WORD = TextWord(text="LLC", bbox=(0.1831, 0.1427, 0.2068, 0.1550))
-# "13-C, PLOT NO. 532-242," - consignee_address's first line, previously bled in.
+# "13-C, PLOT NO. 999-242," - consignee_address's first line, previously bled in.
 _CONSIGNEE_ADDRESS_WORD = TextWord(text="13-C,", bbox=(0.1062, 0.1540, 0.1426, 0.1663))
 
-# "TEAMGLOBAL LOGISTICS PVT LTD" - agent_name's own value line.
+# "BLUEHARBOR LOGISTICS PVT LTD" - agent_name's own value line.
 _AGENT_VALUE_WORD = TextWord(text="LTD", bbox=(0.3328, 0.2336, 0.3614, 0.2474))
 # "BANGALORE" - the agent's printed city, one line below, previously bled in (no field of
 # its own to overlap; agent_name's box was simply taller than its one line of text).
@@ -68,7 +68,7 @@ _AGENT_CITY_WORD = TextWord(text="BANGALORE", bbox=(0.1062, 0.2462, 0.1980, 0.26
 
 def test_shipper_name_no_longer_bleeds_into_shipper_address():
     """Regression guard for a real false accept: on the text-native path, at 100% confidence,
-    shipper_name used to read 'VTS TF AIR SYSTEMS PVT LTD SURVEY' - the start of the address
+    shipper_name used to read 'ZQX KM AIR SYSTEMS PVT LTD SURVEY' - the start of the address
     field printed directly below it. Fixed by shrinking shipper_name's bottom edge; verified
     here against the exact function Module 6 uses, not just against the box coordinates."""
     box = tuple(_field("shipper_name").bbox)
@@ -78,7 +78,7 @@ def test_shipper_name_no_longer_bleeds_into_shipper_address():
 
 def test_consignee_name_no_longer_bleeds_into_consignee_address():
     """Same bug, same fix, as shipper_name above: consignee_name used to read
-    'VTS CLIMA LLC 13-C, PLOT NO.' on the text-native path."""
+    'ZQX FRIGO LLC 13-C, PLOT NO.' on the text-native path."""
     box = tuple(_field("consignee_name").bbox)
     assert _overlap_of_word(_CONSIGNEE_ADDRESS_WORD, box) < TEXT_LAYER_MIN_WORD_OVERLAP
     assert _overlap_of_word(_CONSIGNEE_VALUE_WORD, box) >= TEXT_LAYER_MIN_WORD_OVERLAP
@@ -87,7 +87,7 @@ def test_consignee_name_no_longer_bleeds_into_consignee_address():
 def test_agent_name_no_longer_bleeds_into_the_printed_city_line_below_it():
     """Same failure mode, different cause: agent_name has no neighbouring field box to
     overlap - it was simply taller than the one line of text it holds, and swallowed the
-    printed city ('BANGALORE') below it. Used to read 'TEAMGLOBAL LOGISTICS PVT LTD BANGA'."""
+    printed city ('BANGALORE') below it. Used to read 'BLUEHARBOR LOGISTICS PVT LTD BANGA'."""
     box = tuple(_field("agent_name").bbox)
     assert _overlap_of_word(_AGENT_CITY_WORD, box) < TEXT_LAYER_MIN_WORD_OVERLAP
     assert _overlap_of_word(_AGENT_VALUE_WORD, box) >= TEXT_LAYER_MIN_WORD_OVERLAP

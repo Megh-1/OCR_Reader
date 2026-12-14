@@ -45,7 +45,7 @@ Ground truth JSON shape (paths are relative to --images-dir):
         "template_id": "bits_goa_id_card",
         "version": 1,                 // optional - defaults to the version anchors confirmed
         "tier": "camera_photo_jpeg",  // optional - overrides detection (see below)
-        "fields": {"student_name": "John Doe", "id_number": "2024A7PS0476G"}
+        "fields": {"student_name": "John Doe", "id_number": "2000A1PS1234G"}
       },
       ...
     }

@@ -401,12 +401,12 @@ DIGIT_WHITELIST_PSM: int = 7
 # 0.0-1.0, the same scale as a template field's confidence_floor.
 #
 # Why a validator is required: every wrong value Module 7 ever accepted on the
-# synthetic corpus (shipper_name 'TE' for 'TF' and label bleed, flight_date 'EKO565'
-# for 'EK0565', declared_value_customs 'NVG' for 'NVC', accounting_information with
+# synthetic corpus (shipper_name 'TE' for 'TF' and label bleed, flight_date 'EKO999'
+# for 'EK0999', declared_value_customs 'NVG' for 'NVC', accounting_information with
 # stray leading characters) was in a field with no regex or checksum, at confidence
 # 64-87. Only a 3-5 point margin under 0.90 kept them out of auto; a misread at 91
 # would have shipped. Now no confidence can auto-approve such a field. flight_date
-# has since gained a regex, which rejects 'EKO565' outright.
+# has since gained a regex, which rejects 'EKO999' outright.
 #
 # PROVISIONAL, measured on SYNTHETIC input. The 20-file synthetic waybill corpus plus
 # the two real files, through POST /documents/batch on the Docker stack (Debian

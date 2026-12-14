@@ -41,10 +41,10 @@ def test_field_definitions_cover_exactly_the_template_fields():
 
 
 def test_a_valid_reply_is_parsed_per_field_with_its_source_text():
-    h = _reply(_full({"awb_number": "176-06067736", "carrier": "EMIRATES"}))
+    h = _reply(_full({"awb_number": "176-06480751", "carrier": "EMIRATES"}))
     r = _read(h)
     assert r.ok and r.reason is None and r.attempts == 1
-    assert r.fields["awb_number"].value == "176-06067736" and r.fields["awb_number"].source_text == "176-06067736"
+    assert r.fields["awb_number"].value == "176-06480751" and r.fields["awb_number"].source_text == "176-06480751"
     assert r.fields["shipper_name"].value == ""
     body = h.calls[0]
     assert body["temperature"] == 0 and body["response_format"]["type"] == "json_schema"
@@ -59,8 +59,8 @@ def test_the_prompt_names_every_field_and_carries_no_document_value():
 
 
 def test_a_partial_reply_fills_the_missing_fields_with_blanks():
-    r = _read(_reply(json.dumps({"awb_number": {"value": "123-45678901", "source_text": "x"}})))
-    assert r.ok and r.fields["awb_number"].value == "123-45678901" and r.fields["total_prepaid"].value == ""
+    r = _read(_reply(json.dumps({"awb_number": {"value": "123-55255869", "source_text": "x"}})))
+    assert r.ok and r.fields["awb_number"].value == "123-55255869" and r.fields["total_prepaid"].value == ""
     assert set(r.fields) == set(pr.FIELD_IDS)
 
 
@@ -108,8 +108,8 @@ def test_the_page_is_scaled_down_never_up():
 
 
 def test_normaliser_repairs_by_type_and_leaves_the_rest():
-    assert pr.normalise_value("awb_number", "205-6129 0482") == "205-61290482"
-    assert pr.normalise_value("awb_number", "20561290482") == "205-61290482"
+    assert pr.normalise_value("awb_number", "205-8434 0115") == "205-84340115"
+    assert pr.normalise_value("awb_number", "20584340115") == "205-84340115"
     assert pr.normalise_value("total_prepaid", "237.390.00") == "237,390.00"
     assert pr.normalise_value("gross_weight", "AS 500.00") == "500.00"
     assert pr.normalise_value("total_charge", "1,234.00") == "1,234.00"

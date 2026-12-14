@@ -14,7 +14,7 @@ from app.modules.page_reader import FIELD_IDS, PageRead, ReadField
 from app.modules.vlm_reader.engines import EngineSpec
 from scripts.seed_templates import AIR_WAYBILL, seed
 
-GOOD_AWB = "176-06067736"
+GOOD_AWB = "176-06480751"
 SPECS = [EngineSpec(name=n, kind="openai_compatible", role="page", url="http://x.invalid/v1", model="m") for n in ("page_a", "page_b")]
 
 
@@ -62,7 +62,7 @@ def test_one_engine_down_the_others_still_read_the_page_but_nothing_is_auto(page
 
 
 def test_disagreement_is_a_field_review(page_mode, monkeypatch):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": "176-06067744"})])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": "176-05077439"})])
     page = pipeline.process_page(_page(), 0, None)
     assert page.result.fields["awb_number"].approval_tier == "review" and page.result.fields["awb_number"].needs_review
     assert page.field_review_queue_ids and page.result.overall_status == "needs_review"

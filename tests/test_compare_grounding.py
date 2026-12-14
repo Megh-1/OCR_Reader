@@ -35,9 +35,9 @@ def _layer(*words):
 
 
 def test_digital_values_must_sit_in_the_text_layer():
-    pt = page_text(None, _layer("DUBAI", "176-06067736", "EMIRATES"), ocr=False)
-    assert pt.grounded("176-06067736")
-    assert not pt.grounded("176-06067737")
+    pt = page_text(None, _layer("DUBAI", "176-06480751", "EMIRATES"), ocr=False)
+    assert pt.grounded("176-06480751")
+    assert not pt.grounded("176-06480752")
     assert not pt.grounded("")
 
 
@@ -60,9 +60,9 @@ def test_the_scorer_refuses_the_test_split():
 
 
 def test_digital_grounding_is_whole_printed_words_punctuation_included():
-    pt = PageText(layer='tricon enterprises pvt. ltd., "freight prepaid" eap', ocr="")
-    assert pt.grounded("TRICON ENTERPRISES PVT. LTD.,")
-    assert not pt.grounded("TRICON ENTERPRISES PVT. LTD.")  # the printed comma was dropped
+    pt = PageText(layer='orbtec enterprises pvt. ltd., "freight prepaid" eap', ocr="")
+    assert pt.grounded("ORBTEC ENTERPRISES PVT. LTD.,")
+    assert not pt.grounded("ORBTEC ENTERPRISES PVT. LTD.")  # the printed comma was dropped
     assert not pt.grounded("FREIGHT PREPAID")  # the printed quotes were dropped
     assert pt.grounded('"FREIGHT PREPAID" EAP')
     assert not pt.grounded("ENTERPRISES PVT")  # 'pvt' is not the printed word 'pvt.'

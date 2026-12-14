@@ -135,9 +135,9 @@ def test_when_gates_a_check_and_a_closed_gate_skips_it():
 
 def test_equal_compares_the_captured_part_case_insensitively():
     c = check(kind="equal", inputs=["flight", "carrier"], patterns={"flight": r"^([A-Z0-9]{2})\d{1,4}/"})
-    assert run(c, flight="EK0565/27FEB", carrier="EK") == "passed"
-    assert run(c, flight="EK0565/27FEB", carrier="ek") == "passed"
-    assert run(c, flight="EK0565/27FEB", carrier="QR") == "failed"
+    assert run(c, flight="EK0999/27FEB", carrier="EK") == "passed"
+    assert run(c, flight="EK0999/27FEB", carrier="ek") == "passed"
+    assert run(c, flight="EK0999/27FEB", carrier="QR") == "failed"
     assert run(c, flight="garbled", carrier="EK") == "skipped"  # pattern does not match
 
 
@@ -153,18 +153,18 @@ def test_one_of_uses_values_or_the_iso_list():
 
 def test_maps_to_skips_a_key_it_does_not_know():
     c = check(kind="maps_to", inputs=["awb"], target="carrier", patterns={"awb": r"^(\d{3})"}, table={"176": "EMIRATES"})
-    assert run(c, awb="176-06067736", carrier="EMIRATES") == "passed"
-    assert run(c, awb="176-06067736", carrier="QATAR") == "failed"
+    assert run(c, awb="176-06480751", carrier="EMIRATES") == "passed"
+    assert run(c, awb="176-06480751", carrier="QATAR") == "failed"
     assert run(c, awb="157-12345678", carrier="QATAR") == "skipped"  # another airline: no opinion
-    assert run(c, awb="176-06067736", carrier="") == "skipped"
+    assert run(c, awb="176-06480751", carrier="") == "skipped"
 
 
 # --------------------------------------------------------------------------- module 7
 
 
 REFERENCE = {
-    "awb_number": "176-06067736", "carrier": "EMIRATES", "first_carrier_code": "EK",
-    "flight_date": "EK0565/27FEB", "currency": "INR", "chargeable_weight": "65",
+    "awb_number": "176-06480751", "carrier": "EMIRATES", "first_carrier_code": "EK",
+    "flight_date": "EK0999/27FEB", "currency": "INR", "chargeable_weight": "65",
     "rate_charge": "170", "rate_class": "Q", "total_charge": "11050",
 }
 

@@ -20,8 +20,8 @@ its enum constraint as a regex):
 A field may also name a `checksum` - a real check-digit algorithm. That gets its
 own reason, "check_digit_invalid", deliberately distinct from "format_invalid":
 the two catch different classes of error. A malformed value is caught by the
-regex; a value with the right shape and one wrong digit (176-06067726 for
-176-06067736) sails through any regex and is exactly what a checksum is for.
+regex; a value with the right shape and one wrong digit (176-14247731 for
+176-06480751) sails through any regex and is exactly what a checksum is for.
 """
 
 from __future__ import annotations
@@ -99,9 +99,9 @@ def _check_format(field: TemplateField, stripped_text: str) -> list[str]:
 def _iata_awb_mod7(value: str) -> Optional[bool]:
     """
     IATA air waybill check: 3-digit airline prefix, then a 7-digit serial, then
-    ONE check digit, which must equal the serial mod 7. So 176-06067736 has
-    serial 0606773, 606773 mod 7 = 6, check digit 6: valid. 176-06067726 has
-    serial 0606772, mod 7 = 5, check digit 6: not.
+    ONE check digit, which must equal the serial mod 7. So 176-06480751 has
+    serial 0648075, 648075 mod 7 = 1, check digit 1: valid. 176-14247731 has
+    serial 1424773, mod 7 = 0, check digit 1: not.
 
     Returns None - not True, not False - for a value that is not 11 digits once
     hyphens and spaces are removed. The check cannot judge what it cannot parse,

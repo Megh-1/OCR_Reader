@@ -15,3 +15,38 @@ tests/fixtures/
 
 # generated synthetic documents
 data/
+
+# secrets and keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# database dumps, exports and anything document-shaped: real waybills, labels and extracted values never belong in git.
+# A synthetic file that has to be committed is added with `git add -f` and listed in tests/test_repository_hygiene.py.
+*.dump
+*.sql
+!docker/postgres-init/*.sql
+*.sqlite
+*.db
+*.bak
+*.rdb
+exports/
+*.pdf
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.heic
+*.zip
+*.7z
+*.xlsx
+*.csv
+
+# local tool folders
+.agents/
+.taste-skill/
+skills-lock.json

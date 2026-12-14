@@ -39,7 +39,7 @@ from scripts.waybill_forms import AIR_WAYBILL_BKK, landmarks as _landmarks  # no
 #   unknown" risk.
 #
 # date_of_birth's month is enumerated, not shape-matched. A shape-only pattern
-#   (^\d{2}-[A-Z][a-z]{2}-\d{4}$) accepted the OCR misread "17-Oci-2006" as
+#   (^\d{2}-[A-Z][a-z]{2}-\d{4}$) accepted the OCR misread "01-Jac-2000" as
 #   valid, shipping a wrong value as trusted output.
 BITS_GOA_ID_CARD = TemplateIn(
     template_id="bits_goa_id_card",
@@ -158,7 +158,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "awb_number", "label": "AWB Number", "bbox": [0.7304, 0.0158, 0.8756, 0.0374],
          "data_type": "string", "validation_regex": r"^\d{3}-?\s?\d{8}$", "confidence_floor": _AWB_FLOOR,
          # The regex only says an AWB number is shaped right; the IATA mod-7 check digit
-         # catches one that is shaped right and wrong (176-06067726 read for 176-06067736).
+         # catches one that is shaped right and wrong (176-14247731 read for 176-06480751).
          "checksum": "iata_awb_mod7"},
         {"id": "carrier", "label": "Carrier", "bbox": [0.5899, 0.0663, 0.7325, 0.0941],
          "data_type": "string", "validation_regex": r"^[A-Za-z ]{3,40}$", "confidence_floor": _AWB_FLOOR},
@@ -172,7 +172,7 @@ AIR_WAYBILL = TemplateIn(
         # Bottom edge 0.0639, not the original 0.0672: that overlapped shipper_address's own top
         # (0.0600) by 0.0072, and extract_field_from_text_layer's word-overlap check is per field with
         # no cross-field exclusivity, so a word straddling the shared band counts toward both - the
-        # address's first line ("SURVEY NO.13/1, KANEKAL VILLAGE") was appended to shipper_name's value,
+        # address's first line ("SURVEY NO.99/9, SAMPURA VILLAGE") was appended to shipper_name's value,
         # even on the pure text-layer path at 100% confidence (no OCR, so not a misread - a box geometry
         # bug). Measured at 200 DPI on reference__original_digital.pdf: value ink ends 0.0623, address's
         # first line begins 0.0655; 0.0639 is the middle of that gap. Verified directly against
@@ -193,7 +193,7 @@ AIR_WAYBILL = TemplateIn(
         # Bottom edge 0.1548, not the original 0.1581 (moving the top further per the 2024 note above
         # dropped that first measurement to 10/19, but this is a DIFFERENT edge, fixing a different bug
         # found later: 0.1581 overlapped consignee_address's own top (0.1500) by 0.0081, so the address's
-        # first line ("13-C, PLOT NO. 532-242,") bled into consignee_name the same way shipper_name did -
+        # first line ("13-C, PLOT NO. 999-242,") bled into consignee_name the same way shipper_name did -
         # same root cause, same fix. Measured at 200 DPI: value ink ends 0.1532, address's first line
         # begins 0.1564; 0.1548 is the middle. Verified against _overlap_of_word: the address's first word
         # drops from 0.330 to 0.062, the value's own words stay at 0.988 (barely down from 1.000).
@@ -221,12 +221,12 @@ AIR_WAYBILL = TemplateIn(
          "data_type": "string", "validation_regex": r"^[A-Z]{3}$", "confidence_floor": _AWB_FLOOR},
         {"id": "first_carrier_code", "label": "First Carrier", "bbox": [0.1422, 0.3504, 0.1714, 0.3705],
          "data_type": "string", "validation_regex": r"^[A-Z0-9]{2}$", "confidence_floor": _AWB_FLOOR},
-        # Carrier designator, 4-digit flight number, "/", day, month: "EK0565/27FEB". The only wrong value Module 7
-        # accepted in this field is "EKO565/27FEB" (letter O for zero), on several synthetic photos and a scan, at up
+        # Carrier designator, 4-digit flight number, "/", day, month: "EK0999/27FEB". The only wrong value Module 7
+        # accepted in this field is "EKO999/27FEB" (letter O for zero), on several synthetic photos and a scan, at up
         # to confidence 87 - the most confident wrong read on the whole corpus - with nothing but confidence to stop it.
         # As strict as the data: a letters-only designator and a zero-padded number because that is what this form
-        # carries, and an enumerated month (a shape-only one let "17-Oci-2006" through on the ID card). A carrier like
-        # 6E or an unpadded "EK565" is flagged, not misread - widen it in a new version when a real waybill shows one.
+        # carries, and an enumerated month (a shape-only one let "01-Jac-2000" through on the ID card). A carrier like
+        # 6E or an unpadded "EK999" is flagged, not misread - widen it in a new version when a real waybill shows one.
         {"id": "flight_date", "label": "Flight / Date", "bbox": [0.3072, 0.3819, 0.4148, 0.4005],
          "data_type": "string",
          "validation_regex": r"^[A-Z]{2}\d{4}/(0[1-9]|[12]\d|3[01])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)$",

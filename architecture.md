@@ -843,7 +843,7 @@ What a downstream system reads from `GET /results/{id}` (`CompiledResult`):
   "fields": {
     "awb_number": {
       "field_id": "awb_number",
-      "value": "176-06067736",
+      "value": "176-06480751",
       "confidence": 96.0,                    // Tesseract word confidence, or 100 for PDF text
       "needs_review": false,
       "approval_tier": "auto",              // auto | spot_check | review  (machine's call)
@@ -877,7 +877,7 @@ For a person who wants one file per upload, not one call per result. Every field
     "pages": [ { "recognised": true, "template_id": "air_waybill_bkk", "template_version": 3, "reader": "vlm",
       "complete": false,
       "fields": { "awb_number": { "value": null, "status": "unverified", "confidence": 89.0,
-                                  "suggested": "176-97333504", "reasons": [] } } } ] } ] }
+                                  "suggested": "176-88693662", "reasons": [] } } } ] } ] }
 ```
 
 `strict=false` emits every value with its status. Nothing is guessed in either mode: a page whose type was not recognised is listed as `{recognised: false, reason}` with no fields. Reviewing is what turns `withheld` into `emitted`; that is why the review shape of §2.5 matters.

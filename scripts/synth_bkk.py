@@ -39,7 +39,7 @@ from scripts.generate_synthetic_awb import clean  # noqa: E402
 from scripts.synth_formats import VARIED, rough_scan, vary, vary_line  # noqa: E402
 from scripts.waybill_forms import AIR_WAYBILL_BKK as TEMPLATE  # noqa: E402
 
-BASE = next((PROJECT_ROOT / "data" / "real_awb").glob("*/17602195281*.pdf"))
+BASE = next((PROJECT_ROOT / "data" / "real_awb").glob("*/*2025-01-30-09-43AWB*.pdf"))
 TYPED = "hebo"  # Helvetica-Bold: the base's typed text is Arial Bold at the same metrics
 
 # (prefix, carrier as the form prints it, designator). Airline and airport names are public vocabulary. GOODS below holds descriptions invented for

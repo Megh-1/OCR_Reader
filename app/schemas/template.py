@@ -86,7 +86,7 @@ class TemplateField(BaseModel):
     #                read. Must name a field that is not itself derived (no chains).
     # extract_pattern  a regex with exactly ONE capture group, searched case-insensitively in the
     #                text; the group is the value, "" when nothing matches.
-    # squash_spaces  remove all whitespace from the value ("176-0669 1322" -> "176-06691322").
+    # squash_spaces  remove all whitespace from the value ("176-2757 2790" -> "176-27572790").
     # optional       (derived fields only) the source can legitimately hold no such value. A
     #                confidently read source with no match is then an accepted blank, not a
     #                failure; that blank is still shown to a person as a spot check (never auto),
@@ -223,7 +223,7 @@ class TemplateCheck(BaseModel):
       maps_to   table[inputs[0]] == the target field; an input not in the table is skipped
 
     `patterns` maps a field id to a regex with exactly ONE capture group; the group is what is
-    compared, so "EK0565/27FEB" can be compared as "EK". There is no expression language and
+    compared, so "EK0999/27FEB" can be compared as "EK". There is no expression language and
     nothing is evaluated as code.
     """
 

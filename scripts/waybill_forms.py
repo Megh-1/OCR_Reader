@@ -45,7 +45,7 @@ NUMBER = r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?$"
 # The first number in a cell that may print a prefix ("AS 500.00") or a unit ("76.00 K.") around it.
 FIRST_NUMBER = r"(\d[\d.,]*\d|\d)"
 AWB = r"^\d{3}-\d{8}$"
-AWB_FROM_BOX = r"(\d{3}\s*-?\s*\d{4}\s*\d{4})"  # "176-0669 1322", "205 - 6129 0526", "176-06067736"
+AWB_FROM_BOX = r"(\d{3}\s*-?\s*\d{4}\s*\d{4})"  # "176-2757 2790", "205 - 6129 0526", "176-06480751"
 AGENT_IATA = r"^[\d/\- ]{6,22}$"
 # "No value declared" for carriage or customs: NVD, N.V.D., N.V.D, and NCV / NVC, which real forms also print.
 DECLARED_VALUE = r"^N\.?[VC]\.?[DVC]\.?$"
@@ -60,7 +60,7 @@ DATE = rf"^(?:{_DAY}[-/. ]{{0,2}}(?:{_MONTH_NUMBER}|{_MONTH})[-/. ]{{0,2}}\d{{4}
 PLACE = r"^[A-Za-z][A-Za-z /,.]{1,38}$"
 # An airline designator is two characters with at least one letter (EK, G9, 6E); two digits ("37") are not one.
 DESIGNATOR = r"(?:[A-Z][A-Z0-9]|[0-9][A-Z])"
-FLIGHT = rf"^{DESIGNATOR}[- ]?\d{{1,4}}\s?/\s?\d{{1,2}}(?:[A-Z]{{3}})?$"  # EK375/30, AF195/30JAN, G9817/30
+FLIGHT = rf"^{DESIGNATOR}[- ]?\d{{1,4}}\s?/\s?\d{{1,2}}(?:[A-Z]{{3}})?$"  # EK375/30, AF999/30JAN, G9817/30
 
 # Pulling the three things that share the goods cell out of its text. The description is whatever comes
 # before the first marker of the other two (or a dimensions line); each marker is the printed word.

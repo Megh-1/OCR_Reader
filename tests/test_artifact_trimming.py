@@ -17,7 +17,7 @@ from app.schemas.template import TemplateField
 
 @pytest.mark.parametrize(
     "value",
-    ["BANGALORE (BLR)", "(FOR SHIPPER)", "M/C.", "EK0565/27FEB", "14/03/0578", "PARTS OF AIR CONDITIONING M/C."],
+    ["BANGALORE (BLR)", "(FOR SHIPPER)", "M/C.", "EK0999/27FEB", "99/01/2345", "PARTS OF AIR CONDITIONING M/C."],
 )
 def test_legitimate_values_survive_untouched(value):
     assert _trim_rule_artifacts(value) == value
@@ -31,7 +31,7 @@ def test_legitimate_values_survive_untouched(value):
         ("~ 500.00", "500.00"),
         ("/ 2202.00", "2202.00"),
         ("BANGALORE _", "BANGALORE"),
-        ("EK0565/27FEB |", "EK0565/27FEB"),
+        ("EK0999/27FEB |", "EK0999/27FEB"),
         ("[170]", "170"),
         ("  |  ", ""),
     ],
@@ -84,11 +84,11 @@ LDQ, RDQ, LSQ, RSQ, EM = "“", "”", "‘", "’", "—"
 @pytest.mark.parametrize(
     "read, expected",
     [
-        (f"{LDQ}VTS CLIMA LLC", "VTS CLIMA LLC"),  # the real consignee read
-        (f"{LSQ}VTS TF AIR SYSTEMS PVT LTD}}", "VTS TF AIR SYSTEMS PVT LTD"),  # real shipper read, right border too
-        ('"14/03/0578', "14/03/0578"),  # a straight quote, real agent code read
-        (f"{EM}{LDQ} VTS CLIMA LLC", "VTS CLIMA LLC"),  # two border marks in a row
-        (f"{LDQ}{LSQ}VTS CLIMA LLC", "VTS CLIMA LLC"),
+        (f"{LDQ}ZQX FRIGO LLC", "ZQX FRIGO LLC"),  # the real consignee read
+        (f"{LSQ}ZQX KM AIR SYSTEMS PVT LTD}}", "ZQX KM AIR SYSTEMS PVT LTD"),  # real shipper read, right border too
+        ('"99/01/2345', "99/01/2345"),  # a straight quote, real agent code read
+        (f"{EM}{LDQ} ZQX FRIGO LLC", "ZQX FRIGO LLC"),  # two border marks in a row
+        (f"{LDQ}{LSQ}ZQX FRIGO LLC", "ZQX FRIGO LLC"),
     ],
 )
 def test_an_unmatched_opening_quote_from_a_cell_border_is_trimmed(read, expected):
@@ -110,7 +110,7 @@ def test_quotes_that_belong_to_the_value_are_left_alone(value):
 
 
 def test_the_em_dash_is_a_border_artifact_at_either_edge():
-    assert _trim_rule_artifacts(f"{EM} VTS CLIMA LLC") == "VTS CLIMA LLC"
+    assert _trim_rule_artifacts(f"{EM} ZQX FRIGO LLC") == "ZQX FRIGO LLC"
     assert _trim_rule_artifacts(f"13752.00 {EM}") == "13752.00"
 
 
@@ -119,11 +119,11 @@ def test_no_verified_field_value_is_changed_by_trimming():
     card must pass through the trim untouched - if a legitimate value ever loses a
     character here, it would be silently corrupted before validation sees it."""
     truth = [
-        "176-06067736", "EMIRATES", "VTS TF AIR SYSTEMS PVT LTD", "VTS CLIMA LLC", "TEAMGLOBAL LOGISTICS PVT LTD",
-        "14/03/0578", "BANGALORE (BLR)", "DUBAI", "DXB", "EK", "EK0565/27FEB", "INR", "PP", "NVD", "NVC",
+        "176-06480751", "EMIRATES", "ZQX KM AIR SYSTEMS PVT LTD", "ZQX FRIGO LLC", "BLUEHARBOR LOGISTICS PVT LTD",
+        "99/01/2345", "BANGALORE (BLR)", "DUBAI", "DXB", "EK", "EK0999/27FEB", "INR", "PP", "NVD", "NVC",
         "FREIGHT PREPAID", "1", "65", "Q", "170", "11050", "PARTS OF AIR CONDITIONING M/C.", "500.00", "2202.00",
-        "13752.00", "26-Feb-2025", "BANGALORE", "Megh Brijesh Shah", "2024A7PS0476G", "17-Oct-2006",
-        "HS CODE: 84159000", "INV: EX/KA/0057/24-25",
+        "13752.00", "26-Feb-2025", "BANGALORE", "Megh Brijesh Shah", "2000A1PS1234G", "01-Jan-2000",
+        "HS CODE: 84159000", "INV: EX/ZZ/0099/24-25",
     ]
     for value in truth:
         assert _trim_rule_artifacts(value) == value, value

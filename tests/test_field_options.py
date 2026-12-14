@@ -107,9 +107,9 @@ def test_squash_spaces_and_a_pattern_on_a_field_that_reads_its_own_box():
         field("weight", extract_pattern=r"(\d[\d,.]*)"),
     ]
 
-    out = _apply_field_options(fields, {"awb": read("awb", "176 - 0669  1322"), "weight": read("weight", "AS 500.00")})
+    out = _apply_field_options(fields, {"awb": read("awb", "176 - 2757  2790"), "weight": read("weight", "AS 500.00")})
 
-    assert out["awb"].raw_text == "176-06691322"
+    assert out["awb"].raw_text == "176-27572790"
     assert out["weight"].raw_text == "500.00"
 
 

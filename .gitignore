@@ -50,3 +50,6 @@ exports/
 .agents/
 .taste-skill/
 skills-lock.json
+
+# the approved retention policy of one deployment
+config/retention.json

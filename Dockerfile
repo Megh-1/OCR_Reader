@@ -36,6 +36,7 @@ FROM base AS test
 COPY conftest.py alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+COPY config ./config
 COPY scripts ./scripts
 COPY tests ./tests
 # tests/test_risk_mitigations.py uses this tracked sample as "a document that is not the ID card".
@@ -56,6 +57,8 @@ COPY alembic.ini .
 # The checked-in templates. A fresh database has none, so a stack that has just come up
 # cannot classify anything until: docker compose exec app python scripts/seed_templates.py
 COPY scripts/seed_templates.py ./scripts/seed_templates.py
+# Accounts and API keys, and the retention run: docker compose exec app python scripts/manage_access.py ...
+COPY scripts/manage_access.py scripts/apply_retention.py ./scripts/
 
 EXPOSE 8000
 

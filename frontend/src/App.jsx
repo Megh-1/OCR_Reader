@@ -1,6 +1,6 @@
 import { ChartColumnBig, Inbox, Layers3, ScanLine } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { listReviewQueue } from '@/api';
+import { getMe, listReviewQueue, SIGNED_OUT_EVENT, signOut } from '@/api';
 import { TierMark } from '@/components/TierBadge';
 import { Badge } from '@/components/ui/badge';
 import { TIER_TAGLINE, TIERS } from '@/lib/tiers';
@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import BatchMonitor from '@/screens/BatchMonitor';
 import Results from '@/screens/Results';
 import ReviewQueue from '@/screens/ReviewQueue';
+import SignIn from '@/screens/SignIn';
 import TemplateDesigner from '@/screens/TemplateDesigner';
 
 const ROUTES = [
@@ -66,7 +67,23 @@ function TierLegend() {
   );
 }
 
+// Who is signed in decides whether the console is shown at all; the server checks every request whatever the screen shows.
 export default function App() {
+  const [me, setMe] = useState(undefined); // undefined: asking; null: signed out
+
+  useEffect(() => {
+    getMe().then(setMe, () => setMe(null));
+    const onSignedOut = () => setMe(null);
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+  }, []);
+
+  if (me === undefined) return null;
+  if (me === null) return <SignIn onSignedIn={setMe} />;
+  return <Console me={me} onSignOut={() => signOut().finally(() => setMe(null))} />;
+}
+
+function Console({ me, onSignOut }) {
   const [advanced, toggleAdvanced] = useAdvanced();
   const [route, setRoute] = useState(() => parseHash(advanced));
   const [queue, setQueue] = useState({ review: 0, spot: 0, reachable: null });
@@ -135,6 +152,16 @@ export default function App() {
             <span aria-hidden className={cn('size-2 shrink-0 rounded-full', queue.reachable === false ? 'bg-danger-solid' : 'bg-success-solid')} />
             <span className="sr-only xl:not-sr-only">{queue.reachable === false ? 'Server unreachable' : 'Server connected'}</span>
           </p>
+          {me.auth_enabled && (
+            <div className="flex flex-col gap-1 text-xs text-foreground-secondary">
+              <span className="sr-only truncate xl:not-sr-only">
+                {me.username} · {me.role}
+              </span>
+              <button type="button" onClick={onSignOut} title="Sign out" className="cursor-pointer self-start rounded-md font-medium text-primary-text hover:underline">
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 

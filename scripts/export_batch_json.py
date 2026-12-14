@@ -26,6 +26,11 @@ import urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from api_auth import headers as api_headers  # noqa: E402
+
 
 def norm(value) -> str:
     return " ".join(str(value).strip().lower().split())
@@ -44,7 +49,7 @@ def same(field_id: str, got, want) -> bool:
 
 
 def fetch(api: str, batch_id: str) -> dict:
-    with urllib.request.urlopen(f"{api}/documents/batch/{batch_id}/status", timeout=60) as response:
+    with urllib.request.urlopen(urllib.request.Request(f"{api}/documents/batch/{batch_id}/status", headers=api_headers()), timeout=60) as response:
         return json.load(response)
 
 

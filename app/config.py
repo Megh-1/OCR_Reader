@@ -614,3 +614,15 @@ def resolve_tesseract_cmd(
 
 
 TESSERACT_CMD: str | None = resolve_tesseract_cmd()
+
+
+# Authentication (app/modules/auth.py). ON unless AUTH_DISABLED=1, which opens every endpoint to anyone who can reach the server: for local
+# development and tests only, never with real documents on a shared machine.
+AUTH_ENABLED: bool = os.environ.get("AUTH_DISABLED", "") != "1"
+PASSWORD_MIN_LENGTH: int = 12
+LOGIN_MAX_FAILURES: int = 5  # wrong passwords in a row before the account is locked
+LOGIN_LOCK_MINUTES: int = 15
+SESSION_HOURS: int = int(os.environ.get("SESSION_HOURS", "12"))
+SESSION_IDLE_MINUTES: int = int(os.environ.get("SESSION_IDLE_MINUTES", "60"))
+# The session cookie is only sent over HTTPS (browsers make an exception for http://localhost). Set 0 only for a trial over plain HTTP.
+SESSION_COOKIE_SECURE: bool = os.environ.get("SESSION_COOKIE_SECURE", "1") != "0"

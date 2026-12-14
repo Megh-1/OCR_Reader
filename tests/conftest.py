@@ -6,6 +6,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
+from app import config
 from app.main import app
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -16,6 +17,12 @@ def _apply_migrations():
     cfg = Config(str(PROJECT_ROOT / "alembic.ini"))
     command.upgrade(cfg, "head")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _auth_off(monkeypatch):
+    """The API tests exercise the endpoints, not sign-in: tests/test_auth.py switches it back on."""
+    monkeypatch.setattr(config, "AUTH_ENABLED", False)
 
 
 @pytest.fixture()

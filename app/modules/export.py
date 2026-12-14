@@ -18,10 +18,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
 from app.db import SessionLocal
+from app.modules.auth import Principal, caller
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.models.extraction_result import ExtractionResultRecord
 
@@ -51,10 +52,10 @@ def export_field(field: dict, strict: bool) -> dict:
 
 
 @router.get("/documents/batch/{batch_id}/export")
-def export_batch(batch_id: str, strict: bool = Query(True)) -> dict:
+def export_batch(batch_id: str, strict: bool = Query(True), principal: Principal = Depends(caller)) -> dict:
     with SessionLocal() as session:
         batch = session.get(BatchRecord, batch_id)
-        if batch is None:
+        if batch is None or not principal.may_see(batch.owner):
             raise HTTPException(status_code=404, detail=f"No batch found for id {batch_id}")
         docs = session.scalars(select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id).order_by(BatchDocumentRecord.position)).all()
         result_ids = [p["extraction_result_id"] for d in docs for p in (d.result or {}).get("pages", []) if p.get("extraction_result_id")]

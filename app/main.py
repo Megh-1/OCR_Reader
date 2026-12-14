@@ -1,4 +1,10 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from app import config
+from app.modules import auth
 
 from app.modules.batch import router as batch_router
 from app.modules.export import router as export_router
@@ -14,7 +20,28 @@ from app.runtime import configure_logging, configure_tesseract
 configure_tesseract()
 configure_logging()
 
-app = FastAPI(title="IDP Pipeline")
+if not config.AUTH_ENABLED:
+    logging.getLogger(__name__).warning("AUTH_DISABLED=1: every endpoint is open to anyone who can reach this server")
+
+# Every route passes auth.authorise; the generated API pages describe the whole surface, so they exist only with authentication off.
+_docs = {} if not config.AUTH_ENABLED else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title="IDP Pipeline", dependencies=[Depends(auth.authorise)], **_docs)
+
+
+@app.middleware("http")
+async def refuse_anonymous_writes(request: Request, call_next):
+    """An upload with no credentials at all is refused before its body is read."""
+    if config.AUTH_ENABLED and request.method in auth.UNSAFE_METHODS and request.url.path != "/auth/login" and not auth.has_credentials(request):
+        return JSONResponse({"detail": "Sign in, or send a valid API key."}, status_code=401)
+    return await call_next(request)
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok"}
+
+
+app.include_router(auth.router)
 
 app.include_router(ingestion_router)
 app.include_router(template_router)

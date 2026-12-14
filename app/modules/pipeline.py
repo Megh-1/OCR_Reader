@@ -17,13 +17,14 @@ import logging
 from dataclasses import dataclass, field as dc_field
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from PIL import Image
 from pydantic import BaseModel
 
 from app import config
 from app.models.text_layer import TextLayer
 from app.modules.alignment import Alignment, align_page
+from app.modules.auth import Principal, caller
 from app.modules import layer_registration
 from app.modules.field_extraction import FieldExtractionResult, _fields_on_page, extract_fields, extract_fields_from_text_layer
 from app.modules.ingestion import IngestionError, IngestionMetadata, extract_text_layers, ingest_file
@@ -253,7 +254,7 @@ def prepare_document(
 
 
 def process_page(
-    page_bytes: bytes, page_index: int, type_hint: Optional[str], text_layer: Optional[TextLayer] = None
+    page_bytes: bytes, page_index: int, type_hint: Optional[str], text_layer: Optional[TextLayer] = None, owner: Optional[str] = None
 ) -> PageResult:
     """
     Modules 2 -> 8 for one page, persisting its result and enqueueing whatever
@@ -415,6 +416,7 @@ def process_page(
         page_image=review_image,
         page_meta=page_meta,
         original_page=_original_record(original_page),
+        owner=owner,
         # Values without a template box of their own are located among the page's words at review time: read those words once, here, so
         # opening the review queue does not start a Tesseract pass per document.
         page_words=evidence.words_record(review_image, page_first.words if page_first is not None else None) if page_first is not None or not field_boxes else None,
@@ -445,13 +447,15 @@ def process_page(
 
 
 @router.post("/documents/process", response_model=ProcessDocumentResponse)
-async def process_document(file: UploadFile = File(...), type_hint: Optional[str] = Form(None)) -> ProcessDocumentResponse:
+async def process_document(
+    file: UploadFile = File(...), type_hint: Optional[str] = Form(None), principal: Principal = Depends(caller),
+) -> ProcessDocumentResponse:
     buffer = await file.read()
     try:
         pages, metadata, text_layers = prepare_document(buffer, file.filename, type_hint)
     except IngestionError as exc:
         raise HTTPException(status_code=422, detail={"reason_code": exc.reason_code, "message": str(exc)})
 
-    page_results = [process_page(page_bytes, i, type_hint, text_layers[i]) for i, page_bytes in enumerate(pages)]
+    page_results = [process_page(page_bytes, i, type_hint, text_layers[i], owner=principal.owner) for i, page_bytes in enumerate(pages)]
 
     return ProcessDocumentResponse(filename=metadata.filename, page_count=metadata.page_count, pages=page_results)

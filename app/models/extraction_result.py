@@ -24,6 +24,7 @@ class ExtractionResultRecord(Base):
     template_version: Mapped[int] = mapped_column(Integer, nullable=False)
     extracted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     overall_status: Mapped[str] = mapped_column(String, nullable=False)
+    owner: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)  # who uploaded (app/modules/auth.py)
     # False when the page was read by the page engines with no template that matched it (template_id is then the base schema's id).
     template_matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     fields: Mapped[dict] = mapped_column(JSONB, nullable=False)

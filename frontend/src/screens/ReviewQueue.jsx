@@ -547,7 +547,7 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
               )
             ) : (
               <>
-                <strong>Probably right, worth a quick look.</strong> {SPOT_WHY[p.why]}
+                <strong>{p.why === 'unconfirmed' ? 'Not confirmed.' : 'Probably right, worth a quick look.'}</strong> {SPOT_WHY[p.why]}
               </>
             )}
           </p>

@@ -247,7 +247,7 @@ def test_a_retry_resumes_at_the_first_unfinished_page(client, redis_conn, monkey
     """Finished pages have already written results and review entries; redoing them would duplicate both."""
     seen = []
 
-    def fake_process_page(page_bytes, page_index, type_hint, text_layer=None):
+    def fake_process_page(page_bytes, page_index, type_hint, text_layer=None, owner=None):
         seen.append(page_index)
         if page_index == 1 and seen.count(1) == 1:
             raise RuntimeError("page 2 hit a snag")
@@ -332,7 +332,7 @@ def test_a_failed_attempt_with_no_retries_left_is_failed_and_drops_its_upload(cl
 
 
 def test_a_half_finished_document_reports_its_progress_but_not_a_result(client, redis_conn, monkeypatch):
-    def page_two_fails(page_bytes, page_index, type_hint, text_layer=None):
+    def page_two_fails(page_bytes, page_index, type_hint, text_layer=None, owner=None):
         if page_index == 1:
             raise RuntimeError("page 2 hit a snag")
         return PageResult(page_index=page_index, confirmed=False, reason="no_match")

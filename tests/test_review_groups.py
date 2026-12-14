@@ -16,6 +16,7 @@ from app.models.review_queue import ReviewQueueRecord
 from app.modules import review_queue
 from app.modules.review_groups import BulkRefusedError, bulk_accept
 from app.utils.stats import clean_checks_needed, clopper_pearson_upper
+from tests.review_fixtures import with_evidence
 
 
 def _result(template_id, fields):
@@ -23,6 +24,7 @@ def _result(template_id, fields):
         row = ExtractionResultRecord(
             template_id=template_id, template_version=1, extracted_at=datetime.now(timezone.utc), overall_status="complete",
             fields={k: {"value": v, "confidence": 80.0, "needs_review": False, "approval_tier": "spot_check", "reasons": []} for k, v in fields.items()},
+            **with_evidence(fields),
         )
         session.add(row)
         session.commit()

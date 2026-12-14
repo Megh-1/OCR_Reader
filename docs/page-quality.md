@@ -11,7 +11,7 @@ All CPU, no model. Code: `app/modules/page_prep.py` (called once from `pipeline.
    or measured for skew.** When nothing is turned, every path gets the same bytes object as before: existing templates see exactly the pixels they saw.
 3. **Measurements** (`page_quality.assess_page`), stored in `extraction_results.page_meta`.
 4. Both paths read the upright page: pass 1 / pass 2 preprocessing and the template boxes, the page engines (raw: this page; preprocessed: this page through
-   `preprocess_for_vlm`), and the stored **review image** (and so the highlight, which locates the model's source text on that image with Tesseract: same page, same coordinates).
+   `preprocess_for_vlm`), and the stored **review image** (and so the review evidence: template boxes and located words are both fractions of that image, see `docs/review-evidence.md`).
 5. The page **as ingested** is stored untouched in its own table (`page_originals`, migration 0009), apart from the review image.
 
 ## Orientation: what was measured

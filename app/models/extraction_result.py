@@ -34,6 +34,8 @@ class ExtractionResultRecord(Base):
     # What was measured about the page and which image the page engines were shown: orientation, quality measurements and advisory flags,
     # VLM input mode (app/modules/page_prep.py). Small JSON; None for rows that predate it.
     page_meta: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # The stored page's OCR words for the review evidence (app/modules/evidence.py). Deferred: large, and only that module reads it.
+    page_words: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True), nullable=True, deferred=True)
 
 
 class PageOriginalRecord(Base):

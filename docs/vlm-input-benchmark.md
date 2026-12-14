@@ -30,7 +30,7 @@ database on the development laptop holds thousands (one page did not finish in o
 docker compose up -d postgres redis                       # published on 5433 and 6380, NOT the app's default ports
 export DATABASE_URL=postgresql+psycopg://idp:idp@localhost:5433/idp_pipeline
 export REDIS_URL=redis://localhost:6380/0
-alembic upgrade head                                      # includes 0009 (page measurements, original pages)
+alembic upgrade head                                      # up to 0010 (page measurements, original pages, page words)
 python scripts/seed_templates.py                          # once; use the same templates for every run
 ```
 
@@ -43,7 +43,7 @@ and returns nothing) and `glm-ocr`. Point `config/reader_engines.json` (or `READ
 **3. Check, then smoke-run:**
 
 ```bash
-python scripts/bench_vlm_input.py --check                 # dataset, labels, database schema and template, both engines answering
+python scripts/bench_vlm_input.py --check                 # dataset, labels, database schema and template, Redis, both engines answering
 python scripts/bench_vlm_input.py --set dev --docs 08,12 --workers 1 --out-dir data/smoke    # two documents, both modes, not scored
 ```
 

@@ -1,9 +1,9 @@
 import { CheckCheck, Layers, Pencil, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { bulkAccept, bulkCorrect, errorLines, getReviewEvidence, getReviewGroups, getTemplateVersion, resolveFieldReview, resultImageUrl } from '@/api';
+import { bulkAccept, bulkCorrect, errorLines, getReviewEvidence, getReviewGroups, getTemplateVersion, resolveFieldReview } from '@/api';
 import { EmptyState } from '@/components/bits';
 import { FieldColumn } from '@/components/FieldColumn';
-import { FieldCrop } from '@/components/FieldCrop';
+import { FieldEvidence } from '@/components/FieldEvidence';
 import { PageQualityNote } from '@/components/PageQualityNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -141,39 +141,44 @@ export default function GroupedReview({ batchId = null, onQueueChange }) {
 function ValueGroup({ group: g, templates, onChanged }) {
   const [showAll, setShowAll] = useState(false);
   const [fix, setFix] = useState(g.value);
+  const [edits, setEdits] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const field = fieldOf(templates, g, g.field_id);
-  const shown = g.entry_ids.slice(0, showAll ? SHEET_MAX : SHEET).map((id, i) => ({ id, resultId: g.result_ids[i] }));
-  const audit = Math.max(1, Math.ceil(0.1 * g.count));
 
-  async function acceptAll() {
+  // The same reading on several documents says nothing about any one of them, so bulk actions cover only the crops on screen, and none of
+  // them while one of those documents cannot show where its value is. Those come first, each with its own controls.
+  const entries = [...g.entries].sort((a, b) => Number(a.evidence.reliable) - Number(b.evidence.reliable));
+  const shown = entries.slice(0, showAll ? SHEET_MAX : SHEET);
+  const ids = shown.map((e) => e.id);
+  const unclear = shown.filter((e) => !e.evidence.reliable).length;
+  const acceptOk = ids.length > 1 && unclear === 0 && shown.every((e) => e.bulk_ok);
+  const audit = Math.max(1, Math.ceil(ids.length * 0.1));
+  const all = ids.length === g.count;
+
+  async function run(action) {
     setBusy(true);
     setError(null);
     try {
-      const out = await bulkAccept(g.entry_ids);
-      await onChanged(
-        `Accepted ${out.accepted.length} × ${g.value} for ${field?.label ?? g.field_id}. ${out.held_for_audit.length} chosen at random stay in the queue as an audit sample: check those one by one.`,
-      );
+      await onChanged(await action());
     } catch (err) {
       setError(errorLines(err).join('; '));
+    } finally {
       setBusy(false);
     }
   }
 
-  async function correctAll() {
-    setBusy(true);
-    setError(null);
-    try {
-      const out = await bulkCorrect(g.entry_ids, fix.trim());
-      await onChanged(
-        `Set ${field?.label ?? g.field_id} to “${out.value}” on ${out.corrected.length} documents. ${out.held_for_audit.length} chosen at random stay in the queue unchanged: check those one by one.`,
-      );
-    } catch (err) {
-      setError(errorLines(err).join('; '));
-      setBusy(false);
-    }
-  }
+  const acceptShown = () =>
+    run(async () => {
+      const out = await bulkAccept(ids);
+      return `Accepted ${out.accepted.length} × ${g.value} for ${field?.label ?? g.field_id}. ${out.held_for_audit.length} chosen at random stay in the queue as an audit sample: check those one by one.`;
+    });
+  const correctShown = () =>
+    run(async () => {
+      const out = await bulkCorrect(ids, fix.trim());
+      return `Set ${field?.label ?? g.field_id} to “${out.value}” on ${out.corrected.length} documents. ${out.held_for_audit.length} chosen at random stay in the queue unchanged: check those one by one.`;
+    });
+  const resolveOne = (e) => run(() => resolveFieldReview(e.id, edits[e.id] ?? g.value).then(() => null));
 
   return (
     <Card className="overflow-hidden">
@@ -183,18 +188,32 @@ function ValueGroup({ group: g, templates, onChanged }) {
           <span className="ml-2 font-normal text-foreground-secondary">{g.template_id}</span>
         </CardTitle>
         <Badge tone={g.accept_ok ? 'warning' : 'danger'} size="sm">
-          {g.count} documents · {g.accept_ok ? `lowest confidence ${fmtConf(g.min_confidence)}` : 'includes values that failed a check'}
+          {g.count} documents · {g.accept_ok ? `lowest confidence ${fmtConf(g.min_confidence)}` : 'not all can be accepted together'}
         </Badge>
       </CardHeader>
       <div className="flex flex-col gap-4 p-4">
         <p className="break-words rounded-md border border-border-strong bg-surface-sunken px-3 py-3 font-mono text-lg text-foreground">{g.value}</p>
         <p className="text-xs text-foreground-secondary">
-          The same reading appeared in all {g.count} documents. Look at the crops: if any does not show this value, open that document under By document instead of accepting the group.
+          The same reading appeared on {g.count} documents. That does not make each one right: check every image, and resolve on its own card any that does not show this value.
         </p>
-        <ul className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {shown.map((s) => (
-            <li key={s.id} className="overflow-hidden rounded-sm border border-border bg-white">
-              {field ? <FieldCrop src={resultImageUrl(s.resultId)} bbox={field.bbox} tier="spot_check" /> : <div className="h-16 bg-surface-sunken" />}
+            <li key={s.id} className="flex flex-col gap-2 rounded-sm border border-border bg-surface p-2">
+              <span className="text-xs text-foreground-secondary">Document #{s.result_id}</span>
+              <FieldEvidence resultId={s.result_id} fieldId={g.field_id} evidence={s.evidence} tier="spot_check" />
+              {!s.evidence.reliable && (
+                <div className="flex gap-2">
+                  <Input
+                    mono
+                    aria-label={`${field?.label ?? g.field_id}, document ${s.result_id}`}
+                    value={edits[s.id] ?? g.value}
+                    onChange={(ev) => setEdits((m) => ({ ...m, [s.id]: ev.target.value }))}
+                  />
+                  <Button variant="outline" disabled={busy || !(edits[s.id] ?? g.value).trim()} onClick={() => resolveOne(s)}>
+                    {(edits[s.id] ?? g.value) === g.value ? 'Accept' : 'Save'}
+                  </Button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -204,29 +223,31 @@ function ValueGroup({ group: g, templates, onChanged }) {
           </Button>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" disabled={busy || !field || !g.accept_ok} onClick={acceptAll}>
-            <Layers /> Accept all {g.count}
+          <Button variant="primary" disabled={busy || !field || !acceptOk} onClick={acceptShown}>
+            <Layers /> {all ? `Accept all ${ids.length}` : `Accept the ${ids.length} shown`}
           </Button>
           <span className="text-xs text-foreground-secondary">
-            {g.accept_ok
-              ? `${audit} chosen at random stay in the queue as an audit sample, so what is accepted here is still measured.`
-              : 'Some of these failed a check, so they cannot be accepted as they are. Correct them together below.'}
+            {unclear > 0
+              ? `${unclear} of these cannot show reliably where the value is. Resolve ${unclear === 1 ? 'it' : 'them'} on ${unclear === 1 ? 'its' : 'their'} own card before accepting the rest.`
+              : !shown.every((e) => e.bulk_ok)
+                ? 'Some of these failed a check, so they cannot be accepted as they are. Correct them together below.'
+                : `${audit} chosen at random stay in the queue as an audit sample, so what is accepted here is still measured.`}
           </span>
         </div>
         <form
           className="flex flex-col gap-2 border-t border-border pt-4"
           onSubmit={(e) => {
             e.preventDefault();
-            correctAll();
+            correctShown();
           }}
         >
           <label className="label flex flex-col gap-1" htmlFor={`fix-${g.entry_ids[0]}`}>
-            Not what the crops show? Set the right value for all {g.count}
+            Not what the images show? Set the right value for {all ? `all ${ids.length}` : `the ${ids.length} shown`}
           </label>
           <div className="flex gap-2">
             <Input id={`fix-${g.entry_ids[0]}`} mono value={fix} onChange={(e) => setFix(e.target.value)} />
-            <Button type="submit" variant="outline" disabled={busy || !field || !fix.trim() || fix.trim() === g.value}>
-              <Pencil /> Correct all {g.count}
+            <Button type="submit" variant="outline" disabled={busy || !field || unclear > 0 || ids.length < 2 || !fix.trim() || fix.trim() === g.value}>
+              <Pencil /> {all ? `Correct all ${ids.length}` : `Correct ${ids.length}`}
             </Button>
           </div>
           <p className="text-xs text-foreground-secondary">
@@ -299,7 +320,7 @@ function DocumentGroup({ group: g, templates, onChanged }) {
           return (
             <li key={e.id} className="grid grid-cols-1 gap-3 border-t border-border p-4 first:border-t-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div className="overflow-hidden rounded-sm border border-border bg-white">
-                {field ? <FieldCrop src={resultImageUrl(g.result_id)} bbox={field.bbox} tier={rejected ? 'review' : 'spot_check'} /> : <div className="h-16 bg-surface-sunken" />}
+                <FieldEvidence resultId={g.result_id} fieldId={e.field_id} evidence={e.evidence} tier={rejected ? 'review' : 'spot_check'} />
               </div>
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -339,7 +360,7 @@ function DocumentGroup({ group: g, templates, onChanged }) {
         </Button>
         <span className="text-xs text-foreground-secondary">
           {g.needs_person > 0
-            ? 'Values that failed a check, were not found, or are audit samples stay for you to confirm or correct one by one.'
+            ? 'Values that failed a check, were not found, have an uncertain location, or are audit samples stay for you to confirm or correct one by one.'
             : bulkIds.length > 1
               ? 'A random one is kept back for a proper look.'
               : ''}

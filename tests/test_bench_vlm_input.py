@@ -130,9 +130,23 @@ def test_a_database_without_the_air_waybill_template_is_reported(tmp_path):
     url = f"sqlite:///{tmp_path / 'fresh.db'}"
     with sqlalchemy.create_engine(url).begin() as c:
         c.execute(sqlalchemy.text("create table page_originals (id integer)"))
+        c.execute(sqlalchemy.text("create table extraction_results (page_words text)"))
         c.execute(sqlalchemy.text("create table templates (doc_type text)"))
     assert "seed_templates.py" in bench.check_database(url)[0][0]
     with sqlalchemy.create_engine(url).begin() as c:
         c.execute(sqlalchemy.text("insert into templates values ('air_waybill')"))
     problems, note = bench.check_database(url)
     assert problems == [] and "1 templates" in note
+
+
+def test_a_database_one_migration_behind_is_reported(tmp_path):
+    url = f"sqlite:///{tmp_path / 'behind.db'}"
+    with sqlalchemy.create_engine(url).begin() as c:
+        c.execute(sqlalchemy.text("create table page_originals (id integer)"))
+        c.execute(sqlalchemy.text("create table extraction_results (page_meta text)"))
+    assert "alembic upgrade head" in bench.check_database(url)[0][0]
+
+
+def test_a_redis_that_does_not_answer_is_reported():
+    (problem,) = bench.check_redis("redis://127.0.0.1:1/0")
+    assert "Redis" in problem and "does not answer" in problem

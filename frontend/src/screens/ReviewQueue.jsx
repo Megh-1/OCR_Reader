@@ -11,14 +11,12 @@ import {
   listReviewQueue,
   resolveFieldReview,
   resolveNewTemplateNeeded,
-  resultImageUrl,
 } from '@/api';
 import { EmptyState, PageHeader } from '@/components/bits';
 import { ConfidenceGauge } from '@/components/ConfidenceGauge';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { FieldCrop } from '@/components/FieldCrop';
+import { FieldEvidence } from '@/components/FieldEvidence';
 import GroupedReview from '@/components/GroupedReview';
-import { PageHighlight } from '@/components/PageHighlight';
 import { PageQualityNote } from '@/components/PageQualityNote';
 import { TierBadge, TierMark } from '@/components/TierBadge';
 import { Badge } from '@/components/ui/badge';
@@ -456,7 +454,6 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
   const inputRef = useRef(null);
 
   const field = context?.template?.fields.find((f) => f.id === p.field_id);
-  const pageFirst = Boolean(context?.result?.fields?.[p.field_id]?.engines?.length); // read by page engines: show the whole page, not a template box
   const confidence = p.confidence ?? context?.result?.fields?.[p.field_id]?.confidence ?? null;
   const contra = isContradiction(entry);
 
@@ -560,29 +557,9 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
               <CardTitle>Where it was read from</CardTitle>
             </CardHeader>
             <PageQualityNote resultId={p.extraction_result_id} className="mx-4 mb-3" />
-            {pageFirst ? (
-              <div className="bg-surface-sunken p-4">
-                <PageHighlight resultId={p.extraction_result_id} fieldId={p.field_id} tier={tier} sourceText={context?.result?.fields?.[p.field_id]?.source_text} />
-              </div>
-            ) : (
-            <div className="flex flex-col gap-4 bg-surface-sunken p-4">
-              <div className="overflow-hidden rounded-md border border-border bg-white">
-                {field ? (
-                  <FieldCrop src={resultImageUrl(p.extraction_result_id)} bbox={field.bbox} tier={tier} />
-                ) : (
-                  <div className="h-40 bg-surface-sunken" />
-                )}
-              </div>
-              {field && (
-                <div className="flex items-end gap-4">
-                  <div className="w-40 shrink-0 overflow-hidden rounded-sm border border-border">
-                    <FieldCrop src={resultImageUrl(p.extraction_result_id)} bbox={field.bbox} tier={tier} mode="page" />
-                  </div>
-                  <p className="text-xs text-foreground-secondary">The small page shows where this box sits. The larger image is exactly the area the system read.</p>
-                </div>
-              )}
+            <div className="bg-surface-sunken p-4">
+              <FieldEvidence key={entry.id} full resultId={p.extraction_result_id} fieldId={p.field_id} tier={tier} />
             </div>
-            )}
           </Card>
 
           <div className="flex flex-col gap-4">

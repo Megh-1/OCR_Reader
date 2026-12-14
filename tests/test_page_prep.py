@@ -345,10 +345,11 @@ def test_the_review_highlight_is_in_the_same_coordinates_whether_or_not_the_scan
     stub_osd(monkeypatch, 90)
     sideways = pipeline.process_page(to_png(turned_ccw(upright_img, 90)), 0, None)
 
-    def boxes(rid):
-        return client.get(f"/results/{rid}/locate", params={"field_id": "nature_of_goods"}).json()["boxes"]
+    def places(rid):  # the synthetic page repeats its sentences, so the value may be located once or in several places
+        out = client.get(f"/results/{rid}/locate", params={"field_id": "nature_of_goods"}).json()
+        return out["status"], sorted(out["boxes"] or [box for place in out["candidates"] for box in place])
 
-    a, b = boxes(upright.extraction_result_id), boxes(sideways.extraction_result_id)
-    assert a and len(a) == len(b)
+    (status_a, a), (status_b, b) = places(upright.extraction_result_id), places(sideways.extraction_result_id)
+    assert status_a == status_b and a and len(a) == len(b)
     for box_a, box_b in zip(a, b):  # [x0, y0, x1, y1] as fractions of the page
         assert box_a == pytest.approx(box_b, abs=0.02)

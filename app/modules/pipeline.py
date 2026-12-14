@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import io
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dc_field
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -29,7 +29,7 @@ from app.modules.field_extraction import FieldExtractionResult, _fields_on_page,
 from app.modules.ingestion import IngestionError, IngestionMetadata, extract_text_layers, ingest_file
 from app.modules.output_compiler import compile_output, make_original_record, make_review_render, persist_result
 from app.modules.preprocessing import ProcessedImage, preprocess_image
-from app.modules import page_pipeline, page_prep, trust
+from app.modules import evidence, page_pipeline, page_prep, trust
 from app.modules.engine_selection.probe import probe_page
 from app.modules.engine_selection.selector import ChainDecision, select_chain_for
 from app.modules.vlm_reader import reader as vlm
@@ -105,6 +105,13 @@ class PageExtraction:
     engine: Optional[str] = None  # the registry engine whose model read the page (reader == "vlm")
     force_review: bool = False  # engine selection is in cold-start mode for this template: nothing on the page may reach auto
     registered: frozenset = frozenset()  # fields read through a text-layer registration shift: at most a spot check
+    field_boxes: dict = dc_field(default_factory=dict)  # field id -> the box it was read from, on review_image_bytes (the review evidence)
+
+
+def _field_boxes(template: TemplateOut, alignment: Optional[Alignment], shifts: Optional[dict] = None) -> dict:
+    """Where each of the template's boxes sits on THIS page: moved by the alignment, and by the registration shift of a text-layer read."""
+    shifts = shifts or {}
+    return {f.id: list(layer_registration.shifted(f.bbox, shifts[f.id]) if f.id in shifts else f.bbox) for f in _fields_on_page(template, alignment)}
 
 
 def _image_size(image_bytes: bytes) -> tuple[int, int]:
@@ -170,7 +177,7 @@ def extract_page_fields(
             try:
                 page = vlm.read_page(template, page_bytes, generic, text_layer=text_layer, verified=alignment, engine_names=names, agreement=agreement)
                 return PageExtraction(fields=page.fields, review_image_bytes=generic.field_image_bytes, text_native=False, alignment=page.alignment, reader="vlm",
-                                      engine=page.engine, force_review=forced)
+                                      engine=page.engine, force_review=forced, field_boxes=_field_boxes(template, page.alignment))
             except ReaderUnavailable as exc:
                 log.warning("template %s: the text layer read was doubtful but the vision reader could not be used (%s); keeping the text layer", template.template_id, exc)
         return PageExtraction(
@@ -181,6 +188,7 @@ def extract_page_fields(
             reader="text_layer",
             force_review=forced,
             registered=frozenset(shifts),
+            field_boxes=_field_boxes(template, alignment, shifts),
         )
     reader = "ocr"
     if vlm.enabled(template):
@@ -191,7 +199,7 @@ def extract_page_fields(
                 raise ReaderUnavailable("engine selection put no model engine in this template's chain")
             page = vlm.read_page(template, page_bytes, generic, verified=alignment, engine_names=names, agreement=agreement)
             return PageExtraction(fields=page.fields, review_image_bytes=generic.field_image_bytes, text_native=False, alignment=page.alignment, reader="vlm",
-                                  engine=page.engine, force_review=forced)
+                                  engine=page.engine, force_review=forced, field_boxes=_field_boxes(template, page.alignment))
         except ReaderUnavailable as exc:
             log.warning("template %s: the vision reader could not be used (%s); reading the page with Tesseract", template.template_id, exc)
             reader = "ocr_fallback"
@@ -209,6 +217,7 @@ def extract_page_fields(
         alignment=alignment,
         reader=reader,
         force_review=forced,
+        field_boxes=_field_boxes(template, alignment),
     )
 
 
@@ -286,9 +295,15 @@ def process_page(
     if page_pipeline.enabled():
         matched_template = get_template_version(identification.template_id, identification.version) if identification.confirmed else None
         vlm_bytes, vlm_info = page_prep.vlm_image(prep)
+        crop_runs: list[PageExtraction] = []
+
+        def run_crop() -> PageExtraction:
+            crop_runs.append(extract_page_fields(matched_template, page_bytes, processed, text_layer, identification.alignment))
+            return crop_runs[-1]
+
         page_first = page_pipeline.read_page_first(
             page_bytes, text_layer, matched_template,
-            lambda: extract_page_fields(matched_template, page_bytes, processed, text_layer, identification.alignment),
+            run_crop,
             processed.field_image_bytes,
             vlm_bytes=vlm_bytes,
         )
@@ -305,6 +320,14 @@ def process_page(
         )
         summary = page_first.summary
         engines_down = page_first.engines_down
+        # Template boxes are evidence only where a template matched this page: the crop path's own boxes on its own review image, or, with no
+        # crop engine, the boxes Module 5 verified on the pass-1 page. A page no template matched records none.
+        if not page_first.matched:
+            field_boxes = {}
+        elif crop_runs and page_first.crop_review_image is not None:
+            field_boxes = crop_runs[-1].field_boxes
+        else:
+            field_boxes = _field_boxes(template, identification.alignment)
         log.info("page %d read by page engines %s (template %s)", page_index, page_first.engines_used, template.template_id if page_first.matched else "none matched")
     else:
         # get_template_version, not get_latest_template - extract_fields/validate_fields
@@ -318,6 +341,7 @@ def process_page(
         if extraction.alignment is not None:
             log.info("page %d aligned: %s", page_index, extraction.alignment.summary())
         summary = validate_fields(template, extraction.fields)
+        field_boxes = extraction.field_boxes
         if page_pipeline.enabled() and page_pipeline.is_awb_schema(template):
             # Meant to be read by page engines and none could be: whatever the template path read is at most a spot check.
             engines_down = [s.name for s in page_pipeline.configured_specs()]
@@ -370,11 +394,18 @@ def process_page(
 
     # Store the grayscale rendering, not the binarized one - this is what a
     # human reviewer will look at.
+    review_image = make_review_render(extraction.review_image_bytes)
+    page_meta = page_prep.page_meta(prep, vlm_info, read_by_page_engines=page_first is not None)
+    if field_boxes:
+        page_meta["field_boxes"] = field_boxes
     result_id = persist_result(
         compiled,
-        page_image=make_review_render(extraction.review_image_bytes),
-        page_meta=page_prep.page_meta(prep, vlm_info, read_by_page_engines=page_first is not None),
+        page_image=review_image,
+        page_meta=page_meta,
         original_page=_original_record(original_page),
+        # Values without a template box of their own are located among the page's words at review time: read those words once, here, so
+        # opening the review queue does not start a Tesseract pass per document.
+        page_words=evidence.words_record(review_image) if page_first is not None or not field_boxes else None,
     )
 
     field_review_ids = [

@@ -1,8 +1,8 @@
 import { Check, EyeOff, Layers } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { bulkAccept, clearReviewQueue, errorLines, resolveFieldReview, resultImageUrl } from '@/api';
+import { bulkAccept, clearReviewQueue, errorLines, resolveFieldReview } from '@/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { FieldCrop } from '@/components/FieldCrop';
+import { FieldEvidence } from '@/components/FieldEvidence';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
@@ -71,7 +71,7 @@ export function FieldColumn({ group: g, field, batchId, onChanged }) {
         <div className="flex flex-wrap items-center gap-2">
           {g.needs_person > 0 && (
             <Badge tone="danger" size="sm">
-              {g.needs_person} failed a check
+              {g.needs_person} to check one by one
             </Badge>
           )}
           <Badge size="sm">{g.count} waiting</Badge>
@@ -84,7 +84,7 @@ export function FieldColumn({ group: g, field, batchId, onChanged }) {
           return (
             <li key={e.id} className="grid grid-cols-1 gap-3 border-t border-border p-4 first:border-t-0 md:grid-cols-[240px_minmax(0,1fr)] lg:grid-cols-[280px_minmax(0,1fr)]">
               <div className="overflow-hidden rounded-sm border border-border bg-white">
-                {field ? <FieldCrop src={resultImageUrl(e.result_id)} bbox={field.bbox} tier={rejected ? 'review' : 'spot_check'} /> : <div className="h-16 bg-surface-sunken" />}
+                <FieldEvidence resultId={e.result_id} fieldId={g.field_id} evidence={e.evidence} tier={rejected ? 'review' : 'spot_check'} />
               </div>
               <div className="flex min-w-0 flex-col justify-center gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -136,8 +136,8 @@ export function FieldColumn({ group: g, field, batchId, onChanged }) {
           <EyeOff /> Leave blank
         </Button>
         <span className="text-xs text-foreground-secondary">
-          Fix any value that does not match its crop, then accept the rest. A random 10% of what you accept stays for a proper look
-          {g.needs_person > 0 ? '; values that failed a check are accepted or corrected one by one' : ''}.
+          Fix any value that does not match its image, then accept the rest. A random 10% of what you accept stays for a proper look
+          {g.needs_person > 0 ? '; values that failed a check, or whose place on the page is uncertain, are accepted or corrected one by one' : ''}.
         </span>
       </div>
       {error && (

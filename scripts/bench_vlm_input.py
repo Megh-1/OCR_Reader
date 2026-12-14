@@ -145,8 +145,10 @@ def check_database(url: str) -> tuple[list[str], str]:
     try:
         engine = sa.create_engine(url)
         with engine.connect() as c:
-            tables = set(sa.inspect(c).get_table_names())
-            if "page_originals" not in tables:
+            schema = sa.inspect(c)
+            tables = set(schema.get_table_names())
+            current = "page_originals" in tables and "page_words" in {col["name"] for col in schema.get_columns("extraction_results")}
+            if not current:
                 return ["the database is not at the current schema: run  alembic upgrade head  with this DATABASE_URL"], ""
             n = c.execute(sa.text("select count(*) from templates")).scalar()
             awb = c.execute(sa.text("select count(*) from templates where doc_type = 'air_waybill'")).scalar()
@@ -155,6 +157,16 @@ def check_database(url: str) -> tuple[list[str], str]:
     except Exception as exc:  # noqa: BLE001
         return [f"the database at DATABASE_URL does not answer: {type(exc).__name__}: {str(exc).splitlines()[0]}"], ""
     return [], (f"the database holds {n} templates; every scanned page is tried against each of them. Use a fresh database, or one holding only the templates you mean to measure with.")
+
+
+def check_redis(url: str) -> list[str]:
+    import redis
+
+    try:
+        redis.Redis.from_url(url, socket_connect_timeout=3, socket_timeout=3).ping()
+    except Exception as exc:  # noqa: BLE001
+        return [f"Redis at REDIS_URL does not answer: {type(exc).__name__}: {str(exc).splitlines()[0]}"]
+    return []
 
 
 def port_in_use(port: int) -> bool:
@@ -333,16 +345,16 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=RESULTS / "vlm_input")
     args = ap.parse_args()
 
-    from app.config import DATABASE_URL
+    from app.config import DATABASE_URL, REDIS_URL
 
     db_problems, db_note = check_database(DATABASE_URL)
-    problems = check_dataset(args.set) + db_problems + check_engines()
+    problems = check_dataset(args.set) + db_problems + check_redis(REDIS_URL) + check_engines()
     for p in problems:
         print("PROBLEM:", p)
     if db_note:
         print("note:", db_note)
     if args.check:
-        print("ok: dataset, database and engines are ready" if not problems else f"{len(problems)} problem(s)")
+        print("ok: dataset, database, Redis and engines are ready" if not problems else f"{len(problems)} problem(s)")
     if problems or args.check:
         return 1 if problems else 0
 

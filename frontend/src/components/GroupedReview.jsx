@@ -4,6 +4,7 @@ import { bulkAccept, bulkCorrect, errorLines, getReviewEvidence, getReviewGroups
 import { EmptyState } from '@/components/bits';
 import { FieldColumn } from '@/components/FieldColumn';
 import { FieldCrop } from '@/components/FieldCrop';
+import { PageQualityNote } from '@/components/PageQualityNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
@@ -290,6 +291,7 @@ function DocumentGroup({ group: g, templates, onChanged }) {
           <Badge size="sm">{g.count} waiting</Badge>
         </div>
       </CardHeader>
+      <PageQualityNote resultId={g.result_id} className="mx-4 mb-3" />
       <ul>
         {g.entries.map((e) => {
           const field = fieldOf(templates, g, e.field_id);

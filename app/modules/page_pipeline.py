@@ -105,9 +105,11 @@ def build_summary(tiers: dict[str, TieredField]) -> ValidationSummary:
     return ValidationSummary(accepted=accepted, flagged=flagged)
 
 
-def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_template: Optional[TemplateOut], crop_runner, field_image_bytes: bytes) -> Optional[PageFirstRead]:
+def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_template: Optional[TemplateOut], crop_runner, field_image_bytes: bytes,
+                    vlm_bytes: Optional[bytes] = None) -> Optional[PageFirstRead]:
     """Read the page with the page engines. `crop_runner()` -> PageExtraction of the template path (called only when a template matched and the
-    crop engine is on). Returns None when page mode cannot be used for this page (see the module doc)."""
+    crop engine is on). `vlm_bytes` is the image every page engine is shown (page_prep.vlm_image); `page_bytes` when None. Returns None when page
+    mode cannot be used for this page (see the module doc)."""
     if matched_template is not None and not is_awb_schema(matched_template):
         return None
     schema = matched_template or get_latest_template(BASE_SCHEMA_ID)
@@ -117,7 +119,7 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     specs = configured_specs()
     if not specs:
         return None
-    reads = [r for r in read_pages(specs, page_bytes, text_layer) if r.ok]
+    reads = [r for r in read_pages(specs, vlm_bytes if vlm_bytes is not None else page_bytes, text_layer) if r.ok]
     if not reads:
         log.warning("page mode: no page engine answered; the page goes down the template path")
         return None

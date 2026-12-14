@@ -2,7 +2,7 @@ from datetime import datetime
 
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Integer, LargeBinary, String, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,3 +31,24 @@ class ExtractionResultRecord(Base):
     # reviewer sees the actual document. Nullable - rows predating this
     # column, and any caller that doesn't supply one, simply have no preview.
     page_image: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    # What was measured about the page and which image the page engines were shown: orientation, quality measurements and advisory flags,
+    # VLM input mode (app/modules/page_prep.py). Small JSON; None for rows that predate it.
+    page_meta: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+
+
+class PageOriginalRecord(Base):
+    """
+    The page as it was ingested, before any orientation fix or preprocessing, kept for audit. Its own table (one row per result, deleted with
+    it by the database) so these bytes are never loaded along with a result row.
+    """
+
+    __tablename__ = "page_originals"
+
+    extraction_result_id: Mapped[int] = mapped_column(Integer, ForeignKey("extraction_results.id", ondelete="CASCADE"), primary_key=True)
+    image: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    media_type: Mapped[str] = mapped_column(String, nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)  # of the stored image
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_width: Mapped[int] = mapped_column(Integer, nullable=False)  # of the page as ingested
+    source_height: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String, nullable=False)  # of the page as ingested

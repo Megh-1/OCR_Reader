@@ -488,6 +488,39 @@ READER_PAGE_NORMALISE: bool = os.environ.get("READER_PAGE_NORMALISE", "1") != "0
 READER_PAGE_SHARPER: bool = os.environ.get("READER_PAGE_SHARPER", "1") != "0"
 READER_PAGE_HALVES: bool = os.environ.get("READER_PAGE_HALVES", "1") != "0"
 READER_PAGE_LAYER: bool = os.environ.get("READER_PAGE_LAYER", "1") != "0"
+
+# Which image the page engines are shown (app/modules/page_prep.py). "raw" = the page as ingested (after the orientation fix below, which every path
+# gets); "preprocessed" = the same page with the geometric corrections of preprocessing.preprocess_for_vlm (page flattening or deskew, resolution
+# normalisation; colour kept, no binarising, denoising or rule removal). RAW STAYS THE DEFAULT until the GPU benchmark of both has been run
+# (docs/vlm-input-benchmark.md): nothing here is claimed to help until then. Both engines always get the same bytes.
+READER_VLM_INPUT: str = os.environ.get("READER_VLM_INPUT", "raw")
+
+# Page orientation (90/180/270 degrees), decided once per RASTER page before the template and page-first paths branch, so both and the stored
+# review image share one upright page. A page with a text layer is never touched. EXIF orientation of a phone photo is applied at ingestion.
+# Tesseract's OSD reports a confidence; a turn is applied only at or above ORIENTATION_MIN_CONFIDENCE. UNCALIBRATED: on 7 real DEV pages, each at
+# 4 rotations, the wrong turns OSD proposed all had confidence <= 0.8 (one of them on an UPRIGHT page) and the right ones were >= 1.1; 1.5 leaves a margin,
+# because turning an upright page is worse than leaving a sideways one (which was refused or unreadable before). Sweep it in the benchmark
+# (docs/page-quality.md) before trusting it. ORIENTATION_CORRECTION=0 switches the whole step off.
+ORIENTATION_CORRECTION: bool = os.environ.get("ORIENTATION_CORRECTION", "1") != "0"
+ORIENTATION_MIN_CONFIDENCE: float = float(os.environ.get("ORIENTATION_MIN_CONFIDENCE", "1.5"))
+ORIENTATION_OSD_LONG_EDGE_PX: int = 1600  # OSD runs on a copy scaled to this long edge (about 3 s per page at 1600)
+
+# Advisory page-quality flags (app/modules/page_quality.py). UNCALIBRATED starting points, shown to people as a note on the page; they never reject a
+# page and never change a field's tier. Set them from data: scripts/quality_report.py prints the measurements of a folder of real pages.
+# Where these came from: the 8 clean real DEV pages measure sharpness 3.7k-12k, contrast 113-203, mean grey 233-242, est. dpi 188-200; a Gaussian blur of
+# 1 px takes a DEV page to 0.9k-1.8k, of 2 px to 0.1k-0.2k; halving the resolution gives est. dpi 100. 500 is "clearly soft" and nothing more.
+QUALITY_SHARPNESS_MIN: float = float(os.environ.get("QUALITY_SHARPNESS_MIN", "500"))  # variance of the Laplacian at 1600 px long edge
+QUALITY_MIN_EST_DPI: float = float(os.environ.get("QUALITY_MIN_EST_DPI", "150"))  # long edge / 11.69 in (assumes an A4 page)
+QUALITY_BRIGHTNESS_MIN: float = float(os.environ.get("QUALITY_BRIGHTNESS_MIN", "110"))  # mean grey level, 0-255
+QUALITY_CONTRAST_MIN: float = float(os.environ.get("QUALITY_CONTRAST_MIN", "80"))  # 95th minus 5th percentile grey level
+QUALITY_SKEW_FLAG_DEG: float = float(os.environ.get("QUALITY_SKEW_FLAG_DEG", "3"))  # the deskew step already removes up to DESKEW_MAX_ANGLE_CORRECTION
+
+# The untouched page, kept for audit apart from the review render (table page_originals, never loaded with a result row). 0 = no downscale and
+# lossless (the page as ingested); otherwise the long edge is capped and the page is stored as a JPEG, as the review render is.
+STORE_ORIGINAL_PAGE: bool = os.environ.get("STORE_ORIGINAL_PAGE", "1") != "0"
+ORIGINAL_PAGE_MAX_LONG_EDGE_PX: int = int(os.environ.get("ORIGINAL_PAGE_MAX_LONG_EDGE_PX", "2400"))
+ORIGINAL_PAGE_JPEG_QUALITY: int = 88
+
 # The model reports no confidence, so each value gets a FIXED one (as TEXT_LAYER_CONFIDENCE does), chosen to put it in a tier:
 #   GATED    a second reader agrees, or an arithmetic check of the document holds, and the format passes. Under
 #            CONFIDENCE_AUTO_APPROVE_THRESHOLD*100 (90) on purpose: such a value is accepted but still shown to a person as a spot
@@ -530,7 +563,7 @@ FIELD_OCR_WORKERS: int = 8
 # Redis; a worker (python -m app.worker) runs them through the same pipeline the
 # synchronous endpoint uses. Nothing here has been measured against real load.
 REDIS_URL: str = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-BATCH_QUEUE_NAME: str = "idp-batch"
+BATCH_QUEUE_NAME: str = os.environ.get("BATCH_QUEUE_NAME", "idp-batch")  # the benchmark script gives each run a queue of its own
 BATCH_MAX_DOCUMENTS: int = 50  # per request; bounds how many uploads are held in memory at once
 # A job that raises is retried this many times, waiting these many seconds before each
 # attempt (the last interval repeats). 10/60/300 rides out a Postgres or Redis restart

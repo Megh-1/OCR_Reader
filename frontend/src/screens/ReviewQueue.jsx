@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { FieldCrop } from '@/components/FieldCrop';
 import GroupedReview from '@/components/GroupedReview';
 import { PageHighlight } from '@/components/PageHighlight';
+import { PageQualityNote } from '@/components/PageQualityNote';
 import { TierBadge, TierMark } from '@/components/TierBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -558,6 +559,7 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
             <CardHeader>
               <CardTitle>Where it was read from</CardTitle>
             </CardHeader>
+            <PageQualityNote resultId={p.extraction_result_id} className="mx-4 mb-3" />
             {pageFirst ? (
               <div className="bg-surface-sunken p-4">
                 <PageHighlight resultId={p.extraction_result_id} fieldId={p.field_id} tier={tier} sourceText={context?.result?.fields?.[p.field_id]?.source_text} />

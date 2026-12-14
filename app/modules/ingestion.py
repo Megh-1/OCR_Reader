@@ -6,7 +6,7 @@ from typing import Optional
 import fitz
 import magic
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.config import ALLOWED_MIME_TYPES, MAX_PAGES, MAX_UPLOAD_BYTES, PDF_RENDER_DPI
 from app.models.ingestion import IngestionMetadata
@@ -137,6 +137,9 @@ def normalize_image(buffer: bytes) -> list[bytes]:
     try:
         img = Image.open(io.BytesIO(buffer))
         img.load()
+        # A phone photo is often stored sideways with an EXIF orientation tag that says how to display it; the PNG written below carries no EXIF, so
+        # the tag has to be applied here or the page would be read turned. A no-op for an image without the tag.
+        img = ImageOps.exif_transpose(img)
         out = io.BytesIO()
         img.convert("RGB").save(out, format="PNG")
     except Exception as exc:

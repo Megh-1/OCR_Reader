@@ -27,9 +27,9 @@ from app.modules.alignment import Alignment, align_page
 from app.modules import layer_registration
 from app.modules.field_extraction import FieldExtractionResult, _fields_on_page, extract_fields, extract_fields_from_text_layer
 from app.modules.ingestion import IngestionError, IngestionMetadata, extract_text_layers, ingest_file
-from app.modules.output_compiler import compile_output, make_review_render, persist_result
+from app.modules.output_compiler import compile_output, make_original_record, make_review_render, persist_result
 from app.modules.preprocessing import ProcessedImage, preprocess_image
-from app.modules import page_pipeline, trust
+from app.modules import page_pipeline, page_prep, trust
 from app.modules.engine_selection.probe import probe_page
 from app.modules.engine_selection.selector import ChainDecision, select_chain_for
 from app.modules.vlm_reader import reader as vlm
@@ -212,6 +212,17 @@ def extract_page_fields(
     )
 
 
+def _original_record(original_page: bytes) -> Optional[dict]:
+    """The untouched page, for audit, in the form the output compiler stores; None when storing it is off or it cannot be encoded."""
+    if not config.STORE_ORIGINAL_PAGE:
+        return None
+    try:
+        return make_original_record(original_page)
+    except Exception:  # noqa: BLE001 - the audit copy must never stop a page being stored
+        log.exception("could not prepare the original page for storage")
+        return None
+
+
 def prepare_document(
     buffer: bytes, filename: Optional[str], type_hint: Optional[str]
 ) -> tuple[list[bytes], IngestionMetadata, list[Optional[TextLayer]]]:
@@ -240,6 +251,15 @@ def process_page(
     Module 9 needs. Public so the batch worker can run it a page at a time and
     record progress between pages.
     """
+    # Before anything branches: the page is turned upright when OSD is confident it is turned by 90/180/270 degrees (a text-native page never is),
+    # and measured. `original_page` stays as ingested; `page_bytes` from here on is the upright page that the template path, the page engines and
+    # the stored review image all share, so the highlight is located in the same coordinate system the reviewer sees.
+    prep = page_prep.prepare_page(page_bytes, text_layer)
+    original_page = page_bytes
+    page_bytes = prep.image_bytes
+    if prep.turned_cw:
+        log.info("page %d: turned %d degrees clockwise to upright (OSD confidence %.1f)", page_index, prep.turned_cw, prep.orientation.estimate.confidence)
+
     # Pass 1 - generic. Module 2 has no idea what this document is yet, which
     # is the whole reason a second pass exists.
     #
@@ -261,13 +281,16 @@ def process_page(
     # its own read as a second reader. None = not usable for this page (no engine answered, or the page is not an air waybill schema), and the
     # page goes down the ordinary template path below - capped at spot_check when it was meant to be read by the page engines.
     page_first = None
+    vlm_info: Optional[dict] = None
     engines_down: list[str] = []
     if page_pipeline.enabled():
         matched_template = get_template_version(identification.template_id, identification.version) if identification.confirmed else None
+        vlm_bytes, vlm_info = page_prep.vlm_image(prep)
         page_first = page_pipeline.read_page_first(
             page_bytes, text_layer, matched_template,
             lambda: extract_page_fields(matched_template, page_bytes, processed, text_layer, identification.alignment),
             processed.field_image_bytes,
+            vlm_bytes=vlm_bytes,
         )
 
     if page_first is None and not identification.confirmed:
@@ -347,7 +370,12 @@ def process_page(
 
     # Store the grayscale rendering, not the binarized one - this is what a
     # human reviewer will look at.
-    result_id = persist_result(compiled, page_image=make_review_render(extraction.review_image_bytes))
+    result_id = persist_result(
+        compiled,
+        page_image=make_review_render(extraction.review_image_bytes),
+        page_meta=page_prep.page_meta(prep, vlm_info, read_by_page_engines=page_first is not None),
+        original_page=_original_record(original_page),
+    )
 
     field_review_ids = [
         enqueue_field_review(result_id, field_id, flagged.value, flagged.reasons, flagged.confidence, engine=extraction.engine)

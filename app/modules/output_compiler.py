@@ -15,6 +15,7 @@ here is not this module's job.
 
 from __future__ import annotations
 
+import hashlib
 import io
 from datetime import datetime, timezone
 from typing import Optional
@@ -24,9 +25,9 @@ from PIL import Image
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.config import REVIEW_IMAGE_JPEG_QUALITY, REVIEW_IMAGE_MAX_WIDTH
+from app.config import ORIGINAL_PAGE_JPEG_QUALITY, ORIGINAL_PAGE_MAX_LONG_EDGE_PX, REVIEW_IMAGE_JPEG_QUALITY, REVIEW_IMAGE_MAX_WIDTH
 from app.db import SessionLocal
-from app.models.extraction_result import ExtractionResultRecord
+from app.models.extraction_result import ExtractionResultRecord, PageOriginalRecord
 from app.models.review_queue import ReviewQueueRecord
 from app.modules.trust import clear_trust_cache
 from app.modules.validation import ValidationSummary
@@ -64,7 +65,9 @@ def compile_output(template_id: str, version: int, validation_summary: Validatio
     )
 
 
-def persist_result(compiled_result: CompiledResult, page_image: bytes | None = None) -> int:
+def persist_result(
+    compiled_result: CompiledResult, page_image: bytes | None = None, page_meta: dict | None = None, original_page: dict | None = None
+) -> int:
     """
     Inserts one log-entry row. Uses Pydantic's typed serialization
     (model_dump(mode="json")) rather than manually re-building the fields
@@ -77,6 +80,9 @@ def persist_result(compiled_result: CompiledResult, page_image: bytes | None = N
     `page_image` is optional: callers that have the page this ran against
     pass it so Module 9's reviewer can see the real document, but a result
     is perfectly valid without one.
+
+    `page_meta` is the page's orientation / quality / VLM-input record. `original_page` is the page as ingested, kept for audit in its own table: the
+    dict `make_original_record` returns. Neither takes part in any decision.
     """
     fields_json = compiled_result.model_dump(mode="json")["fields"]
 
@@ -89,10 +95,13 @@ def persist_result(compiled_result: CompiledResult, page_image: bytes | None = N
             overall_status=compiled_result.overall_status,
             fields=fields_json,
             page_image=page_image,
+            page_meta=page_meta,
         )
         session.add(record)
+        session.flush()
+        if original_page is not None:
+            session.add(PageOriginalRecord(extraction_result_id=record.id, **original_page))
         session.commit()
-        session.refresh(record)
         return record.id
 
 
@@ -113,6 +122,32 @@ def make_review_render(image_bytes: bytes, max_width: int = REVIEW_IMAGE_MAX_WID
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=REVIEW_IMAGE_JPEG_QUALITY)
     return buffer.getvalue()
+
+
+def make_original_record(image_bytes: bytes) -> dict:
+    """
+    The page as ingested, in the form PageOriginalRecord stores for audit. With ORIGINAL_PAGE_MAX_LONG_EDGE_PX = 0 the bytes are kept exactly (lossless);
+    otherwise a page longer than the cap is downscaled to it, and the page is stored as a JPEG (a page that is already an image the size of a scan
+    takes a few hundred KB this way, against several MB as a PNG). The sha256 is always that of the page as ingested.
+    """
+    with Image.open(io.BytesIO(image_bytes)) as source:
+        source_size = source.size
+        media_type = Image.MIME.get(source.format or "PNG", "image/png")
+        if ORIGINAL_PAGE_MAX_LONG_EDGE_PX <= 0:
+            stored, size = image_bytes, source_size
+        else:
+            image = source.convert("RGB")
+            longest = max(image.size)
+            if longest > ORIGINAL_PAGE_MAX_LONG_EDGE_PX:
+                factor = ORIGINAL_PAGE_MAX_LONG_EDGE_PX / longest
+                image = image.resize((round(image.width * factor), round(image.height * factor)), Image.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=ORIGINAL_PAGE_JPEG_QUALITY)
+            stored, size, media_type = buffer.getvalue(), image.size, "image/jpeg"
+    return {
+        "image": stored, "media_type": media_type, "width": size[0], "height": size[1],
+        "source_width": source_size[0], "source_height": source_size[1], "sha256": hashlib.sha256(image_bytes).hexdigest(),
+    }
 
 
 def _record_to_compiled_result(record: ExtractionResultRecord) -> CompiledResult:
@@ -138,6 +173,7 @@ class ResultSummary(BaseModel):
     # fields per approval_tier; "unknown" counts results stored before tiers existed
     tier_counts: dict[str, int]
     has_image: bool
+    quality_flags: list[str] = []  # advisory notes about the page image (page_quality.py); [] when none or not measured
 
 
 @router.get("/results", response_model=list[ResultSummary])
@@ -146,20 +182,21 @@ def list_results(limit: int = Query(50, ge=1, le=200), template_id: Optional[str
     stmt = select(
         ExtractionResultRecord.id, ExtractionResultRecord.template_id, ExtractionResultRecord.template_version,
         ExtractionResultRecord.extracted_at, ExtractionResultRecord.overall_status, ExtractionResultRecord.fields,
-        ExtractionResultRecord.page_image.isnot(None),
+        ExtractionResultRecord.page_image.isnot(None), ExtractionResultRecord.page_meta,
     ).order_by(ExtractionResultRecord.id.desc()).limit(limit)
     if template_id is not None:
         stmt = stmt.where(ExtractionResultRecord.template_id == template_id)
     with SessionLocal() as session:
         rows = session.execute(stmt).all()
     summaries = []
-    for rid, tid, version, extracted_at, status, fields, has_image in rows:
+    for rid, tid, version, extracted_at, status, fields, has_image, meta in rows:
         counts = {"auto": 0, "spot_check": 0, "review": 0, "unknown": 0}
         for field in fields.values():
             counts[field.get("approval_tier") or "unknown"] += 1
         summaries.append(ResultSummary(
             id=rid, template_id=tid, version=version, extracted_at=extracted_at, overall_status=status,
             field_count=len(fields), tier_counts=counts, has_image=bool(has_image),
+            quality_flags=((meta or {}).get("quality") or {}).get("flags", []),
         ))
     return summaries
 
@@ -259,6 +296,29 @@ def locate_result_field(result_id: int, field_id: str = Query(..., min_length=1)
     text = field.get("source_text") or field.get("value") or ""
     boxes = locate(page_words(record.page_image), text) if text.strip() else []
     return {"field_id": field_id, "text": text, "boxes": boxes}
+
+
+@router.get("/results/{result_id}/page")
+def get_result_page(result_id: int) -> dict:
+    """What was measured about the page this result came from: orientation, quality measurements and advisory flags, and which image the page
+    engines were shown. Display and audit only; none of it takes part in a field's tier."""
+    with SessionLocal() as session:
+        meta = session.scalar(select(ExtractionResultRecord.page_meta).where(ExtractionResultRecord.id == result_id))
+        exists = session.scalar(select(ExtractionResultRecord.id).where(ExtractionResultRecord.id == result_id))
+        has_original = session.scalar(select(PageOriginalRecord.extraction_result_id).where(PageOriginalRecord.extraction_result_id == result_id)) is not None
+    if exists is None:
+        raise HTTPException(status_code=404, detail=f"No result found for id {result_id}")
+    return {"result_id": result_id, "has_original": has_original, **(meta or {})}
+
+
+@router.get("/results/{result_id}/original")
+def get_result_original(result_id: int) -> Response:
+    """The page as it was ingested, before any orientation fix or preprocessing (audit copy; see make_original_record)."""
+    with SessionLocal() as session:
+        row = session.get(PageOriginalRecord, result_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Result {result_id} has no stored original page")
+    return Response(content=row.image, media_type=row.media_type, headers={"X-Page-Sha256": row.sha256})
 
 
 @router.get("/results/{result_id}/image")

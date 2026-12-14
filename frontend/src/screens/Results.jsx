@@ -3,12 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { correctResultField, errorLines, getExtractionResult, getTemplateVersion, listResults } from '@/api';
 import { EmptyState, PageHeader, Readout, TierBar } from '@/components/bits';
 import { ConfidenceGauge } from '@/components/ConfidenceGauge';
+import { PageQualityNote } from '@/components/PageQualityNote';
 import { TierBadge } from '@/components/TierBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { navigate } from '@/lib/nav';
+import { scanWarnings } from '@/lib/pageQuality';
 import { reasonText, tierCounts } from '@/lib/tiers';
 import { cn, fmtConf, timeAgo } from '@/lib/utils';
 
@@ -121,9 +123,16 @@ function ResultListItem({ result: r, selected }) {
         <span className="min-w-0 truncate text-sm font-medium text-foreground">
           #{r.id} · {r.template_id}
         </span>
-        <Badge tone={status.tone} size="sm">
-          {status.label}
-        </Badge>
+        <span className="flex shrink-0 gap-1">
+          {scanWarnings(r.quality_flags).length ? (
+            <Badge tone="warning" size="sm" title={`Check the scan: ${scanWarnings(r.quality_flags).join(', ')}`}>
+              Check scan
+            </Badge>
+          ) : null}
+          <Badge tone={status.tone} size="sm">
+            {status.label}
+          </Badge>
+        </span>
       </span>
       <TierBar counts={r.tier_counts} />
       <span className="flex justify-between text-xs text-foreground-secondary">
@@ -178,6 +187,8 @@ function ResultDetail({ detail }) {
           </Button>
         </div>
       </div>
+
+      <PageQualityNote resultId={id} />
 
       <Card className="grid grid-cols-2 gap-4 p-4 md:grid-cols-5">
         <Readout label="Fields read" value={fields.length} />

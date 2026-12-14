@@ -24,7 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, Kbd } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
 import { navigate } from '@/lib/nav';
-import { AUTO_THRESHOLD, reasonText, SPOT_WHY } from '@/lib/tiers';
+import { AUTO_THRESHOLD, reasonText, SPOT_WHY, WHY_SHORT } from '@/lib/tiers';
 import { cn, fmtConf, timeAgo } from '@/lib/utils';
 
 const CONFIDENT = 80; // a rejected read at or above this is "confident but failed a check": the case to surface first
@@ -49,7 +49,7 @@ function urgency(entry) {
   const t = tierOf(entry);
   const conf = entry.payload.confidence ?? 0;
   if (t === 'review') return (isContradiction(entry) ? 0 : 1) * 1000 - conf;
-  if (t === 'spot_check') return 2000 + (entry.payload.why === 'no_validator' ? 0 : 1000) - conf;
+  if (t === 'spot_check') return 2000 + (['no_validator', 'unconfirmed'].includes(entry.payload.why) ? 0 : 1000) - conf;
   return 5000;
 }
 
@@ -352,8 +352,10 @@ export default function ReviewQueue({ param, onQueueChange }) {
 const GROUPS = [
   ['contradiction', 'Looked right but failed a check', (e) => tierOf(e) === 'review' && isContradiction(e)],
   ['review', 'Needs review', (e) => tierOf(e) === 'review' && !isContradiction(e)],
+  ['unconfirmed', 'Spot check · not tied to its field', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'unconfirmed'],
   ['unverified', 'Spot check · no format rule', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'no_validator'],
   ['spot', 'Spot check · confidence under 90', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'below_auto_threshold'],
+  ['single', 'Spot check · no second reader', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'needs_second_reader'],
   ['blank', 'Spot check · optional value not found', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'blank_optional'],
   ['template', 'Unrecognized documents', (e) => tierOf(e) === 'template'],
 ];
@@ -423,7 +425,7 @@ function QueueRow({ entry, selected, onClick, context }) {
             ))
           ) : (
             <Badge tone="warning" size="sm">
-              {p.why === 'no_validator' ? 'No format rule' : p.why === 'blank_optional' ? 'Not found' : 'Low confidence'}
+              {WHY_SHORT[p.why] ?? p.why}
             </Badge>
           )}
         </span>

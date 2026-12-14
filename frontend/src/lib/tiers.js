@@ -52,6 +52,16 @@ export const REASONS = {
   not_grounded: 'Not found on the page text',
   single_reader: 'Only one reader answered',
   no_second_reader_value: 'The second reader gave no value',
+  grounding_not_checked: 'Not checked against the page text',
+  association_not_checked: 'Not checked against its field label',
+  // field-aware grounding (app/modules/field_grounding.py)
+  field_label_not_found: 'The field label was not found on the page',
+  value_in_another_field: 'The value is printed under another field',
+  value_not_under_label: 'The value is not under its field label',
+  ambiguous_field_position: 'The value could belong to more than one field',
+  outside_template_box: 'The value is outside the field box',
+  page_words_unreadable: 'The page text could not be read',
+  no_validator: 'No rule can check this field',
 };
 
 // A failed cross-field check arrives as "cross_check_failed:<the check's label>".
@@ -59,9 +69,20 @@ const CROSS_CHECK = 'cross_check_failed:';
 export const reasonText = (reason) =>
   reason.startsWith(CROSS_CHECK) ? `Disagrees with other fields (${reason.slice(CROSS_CHECK.length)})` : (REASONS[reason] ?? reason);
 
+// The short badge for a spot check's `why`.
+export const WHY_SHORT = {
+  no_validator: 'No format rule',
+  blank_optional: 'Not found',
+  below_auto_threshold: 'Low confidence',
+  needs_second_reader: 'No second reader',
+  unconfirmed: 'Not confirmed',
+};
+
 export const SPOT_WHY = {
   below_auto_threshold: 'Confidence is under 90, so it needs a quick look.',
   no_validator: 'This field has no format rule, so confidence is the only check.',
+  needs_second_reader: 'No second reader confirmed this value, so it needs a quick look.',
+  unconfirmed: 'The value could not be tied to this field on the page. Check it against the document.',
   blank_optional: 'Nothing was found for this optional value. Confirm it is really absent from the document.',
 };
 

@@ -7,7 +7,7 @@ Step 4: tiers for each reader configuration on DEV, from saved reads (no model i
 
 Configurations: each page engine alone (nothing can be auto: no second reader), primary+second page engine, primary+crop, primary+second+crop.
 The crop reads are the template path's (text layer or Tesseract) from a run_eval_real.py result; they exist only for a page whose template matched.
-Dev only (the page text it grounds against is the scorer's cache).
+Dev only (the page text it grounds against is the scorer's cache; the page words for field association are cached beside it).
 """
 
 from __future__ import annotations
@@ -20,9 +20,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.modules import page_pipeline, page_prep  # noqa: E402
+from app.modules.field_grounding import PageLayout  # noqa: E402
+from app.modules.ingestion import extract_text_layers  # noqa: E402
 from app.modules.page_tiers import tier_fields  # noqa: E402
-from scripts.score_real import _page_text, load_split, score, table  # noqa: E402
+from app.modules.preprocessing import preprocess_image  # noqa: E402
+from scripts.score_real import EVAL, _page_text, load_split, score, table  # noqa: E402
 from scripts.seed_templates import AIR_WAYBILL  # noqa: E402
+
+
+def _layout(split: str, entry: dict):
+    """The page's words and headings as the app builds them (upright, processed page; text layer or one Tesseract pass), words cached."""
+    cache = EVAL / split / "_pagewords" / f"{entry['doc_id']}.json"
+    if cache.exists():
+        words = [(t, tuple(b)) for t, b in json.loads(cache.read_text(encoding="utf-8"))]
+    else:
+        d = EVAL / split
+        layers = extract_text_layers((d / entry["file"]).read_bytes()) if entry["file"].endswith(".pdf") else []
+        layer = layers[0] if layers else None
+        page = page_prep.prepare_page((d / f"{entry['doc_id']}.png").read_bytes(), layer).image_bytes
+        words = page_pipeline.page_words(preprocess_image(page, deskew=layer is None).field_image_bytes, layer) or []
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text(json.dumps(words), encoding="utf-8")
+    return PageLayout(words, AIR_WAYBILL.fields)
 
 
 def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev") -> dict:
@@ -38,10 +58,10 @@ def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev"
             sd = sres["docs"].get(entry["doc_id"])
             if sd and sd.get("status") == "ok":
                 others[sname] = {fid: f["value"] for fid, f in sd["fields"].items()}
-        tiers = tier_fields(AIR_WAYBILL, {fid: (f["value"], f.get("source_text", "")) for fid, f in d["fields"].items()}, d["reader"], others, _page_text(split, entry))
+        tiers = tier_fields(AIR_WAYBILL, {fid: (f["value"], f.get("source_text", "")) for fid, f in d["fields"].items()}, d["reader"], others, _page_text(split, entry), _layout(split, entry))
         docs[entry["doc_id"]] = {
             "status": "ok", "template_id": None,
-            "fields": {fid: {"value": t.value, "tier": t.tier, "engines": t.engines, "grounded": t.grounded, "agreed": t.agreed, "reasons": t.reasons} for fid, t in tiers.items()},
+            "fields": {fid: {"value": t.value, "tier": t.tier, "engines": t.engines, "grounded": t.grounded, "associated": t.field_associated, "agreed": t.agreed, "reasons": t.reasons} for fid, t in tiers.items()},
         }
     return {"config": name, "docs": docs}
 

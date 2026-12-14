@@ -5,7 +5,7 @@
 A web application for an airline's cargo team: upload AWBs (PDF, scan, phone photo), get one JSON record per AWB, with as little human review as possible. AWBs first; other document types later as a new schema plus rules on the same reader and review screen.
 
 * Reader: page engines read the whole page with NO template (pretrained Qwen3-VL, GLM-OCR); crop engines (our Qwen2.5-VL LoRA, Tesseract) run only when a template matches. Engines are configuration.
-* Checks: grounding (value is on the page), AWB rules (mod-7, formats, cross-field), agreement of two readers. auto = grounded AND rules AND agreement. Otherwise spot_check or review.
+* Checks: grounding (value is on the page), field association (under its own label), AWB rules (mod-7, formats, cross-field), agreement of two readers. auto only when all pass and a suitable validator exists, on every path (app/modules/eligibility.py, docs/approval-policy.md). Otherwise spot_check or review.
 * App: upload, Results, Review (page with source highlighted), strict JSON export. Login, roles, audit trail and HTTPS are required before anyone outside the team uses it.
 
 ## How we measure (non-negotiable)

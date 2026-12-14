@@ -173,7 +173,7 @@ def test_a_worker_completes_every_document_and_the_status_carries_the_results(cl
         assert doc["pages_done"] == doc["page_count"] == 1
         page = doc["result"]["pages"][0]
         assert page["confirmed"] is True and page["result"]["fields"]["name"]["value"] == "John Doe"
-        assert page["result"]["fields"]["name"]["approval_tier"] == "auto"
+        assert page["result"]["fields"]["name"]["approval_tier"] == "spot_check"  # one reader is never enough (eligibility.py)
     assert extraction_count(name_template) == 2
     assert all(r.payload is None for r in rows(batch_id))  # done with the uploads
 

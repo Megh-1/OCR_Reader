@@ -1,10 +1,12 @@
-"""Tiers for a page read by page engines (app/modules/page_tiers.py): auto = grounded AND rules AND agreement."""
+"""Tiers for a page read by page engines (app/modules/page_tiers.py): auto only when eligibility.py finds nothing missing."""
 
 import pytest
 
+from app.modules.field_grounding import PageLayout
 from app.modules.grounding import PageText
 from app.modules.page_tiers import tier_fields
 from scripts.seed_templates import AIR_WAYBILL
+from tests.layout_fixtures import form
 
 GOOD_AWB = "176-06480751"  # a valid IATA mod-7 number
 PAGE = PageText(layer="", ocr=f"air waybill {GOOD_AWB} emirates dubai")
@@ -13,7 +15,7 @@ PAGE = PageText(layer="", ocr=f"air waybill {GOOD_AWB} emirates dubai")
 def _tiers(value=GOOD_AWB, others=None, page=PAGE, fid="awb_number", extra=None):
     primary = {fid: (value, "src")}
     primary.update(extra or {})
-    return tier_fields(AIR_WAYBILL, primary, "p1", others if others is not None else {}, page)
+    return tier_fields(AIR_WAYBILL, primary, "p1", others if others is not None else {}, page, PageLayout(form(), AIR_WAYBILL.fields))
 
 
 def test_grounded_valid_and_agreed_is_auto():

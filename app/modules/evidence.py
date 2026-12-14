@@ -35,13 +35,15 @@ def _key(md5_hex: str) -> str:
     return f"{md5_hex}:{WORDS_VERSION}"
 
 
-def words_record(image_bytes: bytes) -> Optional[dict]:
-    """The page's words as stored with a result, or None when Tesseract could not read the page (nothing is cached then)."""
-    try:
-        words = locate.page_words(image_bytes)
-    except Exception:  # noqa: BLE001 - evidence is optional; a result is never lost over it
-        log.exception("could not read the page's words for the review evidence")
-        return None
+def words_record(image_bytes: bytes, words=None) -> Optional[dict]:
+    """The page's words as stored with a result, or None when Tesseract could not read the page (nothing is cached then). `words` already read
+    from the same page (in page fractions, so any rendering of it) are stored as they are."""
+    if words is None:
+        try:
+            words = locate.page_words(image_bytes)
+        except Exception:  # noqa: BLE001 - evidence is optional; a result is never lost over it
+            log.exception("could not read the page's words for the review evidence")
+            return None
     return {"key": _key(hashlib.md5(image_bytes).hexdigest()), "words": [[text, *box] for text, box in words]}
 
 

@@ -204,3 +204,15 @@ def test_whitespace_alone_is_not_a_correction(client, template_id):
     review_queue.resolve_field_review(i, "x y")
     _, row = _evidence(client, template_id)
     assert row["changed"] == 0
+
+
+def test_a_value_not_tied_to_its_field_is_never_bulk_accepted(template_id):
+    unconfirmed = _spot(_result(template_id, {"cur": "USD"}), "cur", "USD", why="unconfirmed")
+    with pytest.raises(BulkRefusedError):
+        bulk_accept([unconfirmed])
+    assert _status(unconfirmed)[0] == "pending"
+
+
+def test_a_value_only_waiting_for_a_second_reader_may_be_bulk_accepted(template_id):
+    ids = [_spot(_result(template_id, {"cur": "USD"}), "cur", "USD", why="needs_second_reader") for _ in range(3)]
+    assert len(bulk_accept(ids, rng=random.Random(1))["accepted"]) == 2

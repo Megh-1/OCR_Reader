@@ -29,7 +29,7 @@ from app.modules.field_extraction import FieldExtractionResult, _fields_on_page,
 from app.modules.ingestion import IngestionError, IngestionMetadata, extract_text_layers, ingest_file
 from app.modules.output_compiler import compile_output, make_original_record, make_review_render, persist_result
 from app.modules.preprocessing import ProcessedImage, preprocess_image
-from app.modules import evidence, page_pipeline, page_prep, trust
+from app.modules import eligibility, evidence, page_pipeline, page_prep, trust
 from app.modules.engine_selection.probe import probe_page
 from app.modules.engine_selection.selector import ChainDecision, select_chain_for
 from app.modules.vlm_reader import reader as vlm
@@ -290,6 +290,7 @@ def process_page(
     # its own read as a second reader. None = not usable for this page (no engine answered, or the page is not an air waybill schema), and the
     # page goes down the ordinary template path below - capped at spot_check when it was meant to be read by the page engines.
     page_first = None
+    blocked: dict[str, list[str]] = {}  # template path: why each accepted field may not be approved unseen
     vlm_info: Optional[dict] = None
     engines_down: list[str] = []
     if page_pipeline.enabled():
@@ -306,6 +307,7 @@ def process_page(
             run_crop,
             processed.field_image_bytes,
             vlm_bytes=vlm_bytes,
+            template_boxes=_field_boxes(matched_template, identification.alignment) if matched_template is not None else None,
         )
 
     if page_first is None and not identification.confirmed:
@@ -360,12 +362,16 @@ def process_page(
             shifted_down = demote_fields(summary, extraction.registered)
             log.info("page %d: %d field(s) read through a text-layer registration shift; %d auto value(s) capped at spot_check", page_index, len(extraction.registered), shifted_down)
 
+        # The shared approval policy (eligibility.py): one reader is never enough, whatever its confidence.
+        blocked = eligibility.cap_single_read(template, summary)
+
     compiled = compile_output(template.template_id, template.version, summary)
     if page_first is not None:
         compiled.template_matched = page_first.matched
         for fid, t in page_first.tiers.items():
             cf = compiled.fields[fid]
             cf.engines, cf.source_text, cf.grounded, cf.agreed = t.engines, t.source_text, t.grounded, t.agreed
+            cf.field_associated, cf.association = t.field_associated, t.association.record() if t.association else None
 
     # Audited auto-approval: a spot check on a field whose values a person has checked enough (trust.py) is approved
     # as auto, bar a random few that still go to a person. Decided BEFORE the result is stored so the stored tier is
@@ -373,10 +379,15 @@ def process_page(
     template_fields = {f.id: f for f in template.fields}
 
     def spot_why(field_id: str, accepted) -> str:
-        return (
-            "blank_optional" if template_fields[field_id].optional and not accepted.value.strip()
-            else "below_auto_threshold" if has_validator(template_fields[field_id]) else "no_validator"
-        )
+        if template_fields[field_id].optional and not accepted.value.strip():
+            return "blank_optional"
+        if eligibility.EVIDENCE_REASONS.intersection(accepted.reasons):
+            return "unconfirmed"  # not tied to the page or to its field: resolved one at a time
+        if "no_validator" in accepted.reasons or not has_validator(template_fields[field_id]):
+            return "no_validator"
+        if page_first is None and accepted.confidence < config.CONFIDENCE_AUTO_APPROVE_THRESHOLD * 100:
+            return "below_auto_threshold"
+        return "needs_second_reader"
 
     spot_checks = {fid: acc for fid, acc in summary.accepted.items() if acc.approval_tier == "spot_check"}
     # Audited auto-approval counts what people found when they checked a field, whoever read it. A vision-read value is a different
@@ -385,7 +396,8 @@ def process_page(
     trusted = trusted - extraction.registered  # a shifted read is not the read people checked
     audited: set[str] = set()
     for field_id, accepted in spot_checks.items():
-        if field_id in trusted and spot_why(field_id, accepted) in trust.TRUSTABLE_WHY and accepted.value.strip():
+        # Human evidence may stand in for confidence only: a field with any other blocker stays a spot check.
+        if field_id in trusted and not blocked.get(field_id) and spot_why(field_id, accepted) in trust.TRUSTABLE_WHY and accepted.value.strip():
             if trust.audit_this():
                 audited.add(field_id)
             else:
@@ -405,7 +417,7 @@ def process_page(
         original_page=_original_record(original_page),
         # Values without a template box of their own are located among the page's words at review time: read those words once, here, so
         # opening the review queue does not start a Tesseract pass per document.
-        page_words=evidence.words_record(review_image) if page_first is not None or not field_boxes else None,
+        page_words=evidence.words_record(review_image, page_first.words if page_first is not None else None) if page_first is not None or not field_boxes else None,
     )
 
     field_review_ids = [

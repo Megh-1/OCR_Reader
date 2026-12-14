@@ -153,7 +153,9 @@ def test_the_api_response_reports_the_tier(client, unique_doc_type, monkeypatch)
 
     clear, hazy = process(96), process(66)
 
-    assert clear["result"]["fields"]["name"]["approval_tier"] == "auto"
+    # Confidence alone no longer approves: one reader read this page (app/modules/eligibility.py).
+    assert clear["result"]["fields"]["name"]["approval_tier"] == "spot_check"
+    assert "single_reader" in clear["result"]["fields"]["name"]["reasons"]
     assert hazy["result"]["fields"]["name"]["approval_tier"] == "spot_check"
     assert hazy["result"]["overall_status"] == "complete"  # a spot check does not hold the record back
     stored = client.get(f"/results/{hazy['extraction_result_id']}").json()

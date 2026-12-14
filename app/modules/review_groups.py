@@ -39,7 +39,8 @@ from app.utils.stats import clean_checks_needed, clopper_pearson_upper
 
 router = APIRouter()
 
-BULK_ELIGIBLE_WHY = trust.TRUSTABLE_WHY
+# "unconfirmed" is left out: a value not tied to the page or to its field is looked at on its own.
+BULK_ELIGIBLE_WHY = (*trust.TRUSTABLE_WHY, "needs_second_reader")
 MIN_AUDIT_FRACTION = 0.05  # a bulk accept always leaves at least this share (and at least one entry) for a person
 DEFAULT_AUDIT_FRACTION = 0.10
 

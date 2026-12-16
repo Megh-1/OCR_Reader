@@ -61,6 +61,7 @@ from app.schemas.client_api import (
     AwbStatus,
     AwbStatusResponse,
     AwbSubmitResponse,
+    ReviewState,
 )
 
 PREFIX = "/api/v1"
@@ -103,7 +104,7 @@ def _load(
     )
 
 
-def _review(session: Session, doc: BatchDocumentRecord) -> AwbReviewSummary:
+def _review(session: Session, doc: BatchDocumentRecord) -> tuple[AwbReviewSummary, ReviewState]:
     """Field provenance by the export's own rule (export.field_status), so the status never disagrees with the strict result."""
     pages = (doc.result or {}).get("pages", [])
     ids = [p["extraction_result_id"] for p in pages if p.get("extraction_result_id")]
@@ -118,24 +119,40 @@ def _review(session: Session, doc: BatchDocumentRecord) -> AwbReviewSummary:
     )
     statuses = [field_status(f) for fields in stored for f in fields.values()]
     unverified = statuses.count("unverified")
-    return AwbReviewSummary(
+    summary = AwbReviewSummary(
         fields=len(statuses),
         settled=len(statuses) - unverified,
         awaiting_review=unverified,
         unrecognised_pages=len(pages) - len(stored),
     )
+    return summary, _review_state(statuses, summary.unrecognised_pages)
 
 
-def _status(doc: BatchDocumentRecord, review: AwbReviewSummary | None) -> AwbStatus:
+def _review_state(statuses: list[str], unrecognised_pages: int) -> ReviewState:
+    """
+    From export.field_status of every field. A held field (spot_check or review tier) stays "unverified" until a person
+    settles it, so any "unverified" means needs_review. An AWB with no fields at all also needs a person: there is
+    nothing to deliver, and calling that auto_complete would claim a check that never happened.
+    """
+    if not statuses or unrecognised_pages or "unverified" in statuses:
+        return "needs_review"
+    if all(s == "auto" for s in statuses):
+        return "auto_complete"
+    return "reviewed"  # every field settled, at least one by a person ("confirmed" or "accepted")
+
+
+def _status(doc: BatchDocumentRecord, state: ReviewState | None) -> AwbStatus:
+    """The coarse status, derived from review_state so the two can never disagree."""
     if doc.status in PENDING:
         return "processing"
-    if doc.status == "failed" or review is None:
+    if doc.status == "failed" or state is None:
         return "failed"
-    return (
-        "awaiting_review"
-        if review.awaiting_review or review.unrecognised_pages
-        else "completed"
-    )
+    return "awaiting_review" if state == "needs_review" else "completed"
+
+
+def _assess(session: Session, doc: BatchDocumentRecord) -> tuple[AwbReviewSummary | None, ReviewState | None]:
+    """The review summary and state of a document that has been read; (None, None) while processing or if it failed."""
+    return _review(session, doc) if doc.status == "completed" else (None, None)
 
 
 def _fingerprint(data: bytes, type_hint: str | None) -> str:
@@ -185,7 +202,7 @@ def _replay(
     _queue_or_503(record.batch_id, document_id)
     with SessionLocal() as session:
         _, doc = _load(session, record.batch_id, principal)
-        status = _status(doc, _review(session, doc) if doc.status == "completed" else None)
+        status = _status(doc, _assess(session, doc)[1])
     response.status_code = 200
     status_url, result_url = _urls(record.batch_id)
     return AwbSubmitResponse(awb_id=record.batch_id, status=status, status_url=status_url, result_url=result_url)
@@ -272,13 +289,14 @@ def awb_status(
 ) -> AwbStatusResponse:
     with SessionLocal() as session:
         batch, doc = _load(session, awb_id, principal)
-        review = _review(session, doc) if doc.status == "completed" else None
-        status = _status(doc, review)
+        review, state = _assess(session, doc)
+        status = _status(doc, state)
         partial = doc.result or {}
         return AwbStatusResponse(
             awb_id=awb_id,
             filename=doc.filename,
             status=status,
+            review_state=state,
             processing_status=doc.status,
             attempts=doc.attempts,
             error=doc.error,
@@ -299,12 +317,15 @@ def awb_result(
     awb_id: str,
     response: Response,
     strict: bool = Query(True),
+    final: bool = Query(False),
     principal: Principal = Depends(caller),
 ) -> dict:
     """
     The structured JSON, in exactly the schema of the batch export, for an AWB that is awaiting_review or completed;
     the X-AWB-Status header says which. While awaiting review, strict mode emits unsettled values as null with the
     read beside them as `suggested`. 409 while processing, 422 if reading failed (the status carries the error).
+    final=true: only a result nothing is held on (review_state reviewed or auto_complete), else 409 review_pending, so a
+    client that must act only on settled values cannot take a partial result by mistake. The JSON is the same either way.
     """
     with SessionLocal() as session:
         _, doc = _load(session, awb_id, principal)
@@ -326,5 +347,16 @@ def awb_result(
                     "message": doc.error or "processing failed",
                 },
             )
-        response.headers[STATUS_HEADER] = _status(doc, _review(session, doc))
+        _, state = _review(session, doc)
+        if final and state == "needs_review":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "reason_code": "review_pending",
+                    "status": "awaiting_review",
+                    "review_state": state,
+                    "message": f"some values are still held for a person to check; poll {_urls(awb_id)[0]}",
+                },
+            )
+        response.headers[STATUS_HEADER] = _status(doc, state)
         return build_export(session, awb_id, [doc], strict, principal)

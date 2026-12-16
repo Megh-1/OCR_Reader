@@ -12,6 +12,14 @@ from app.schemas.batch import DocumentStatus
 #   completed        every value is settled (confirmed or accepted by a person, or approved automatically)
 AwbStatus = Literal["processing", "failed", "awaiting_review", "completed"]
 
+# Whether a person has checked the result; null until it is read (status processing or failed). Decides `status`:
+# needs_review <-> awaiting_review, reviewed and auto_complete <-> completed.
+#   needs_review   some field is held (spot_check or review) and no person has settled it yet, or a page could not be
+#                  placed, or nothing was read at all
+#   reviewed       nothing is held, and a person settled at least one field (confirmed it, or accepted it in a group)
+#   auto_complete  every field was approved automatically; no person was needed and none looked
+ReviewState = Literal["needs_review", "reviewed", "auto_complete"]
+
 
 class AwbSubmitResponse(BaseModel):
     awb_id: str
@@ -31,6 +39,7 @@ class AwbStatusResponse(BaseModel):
     awb_id: str
     filename: str
     status: AwbStatus
+    review_state: ReviewState | None = None
     processing_status: DocumentStatus
     attempts: int  # times a worker has started it; 2 means it was retried once
     error: str | None = (

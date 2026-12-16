@@ -23,6 +23,7 @@ export default defineConfig({
       '/review': API_TARGET,
       '/results': API_TARGET,
       '/documents': API_TARGET,
+      '/api/v1': API_TARGET,
       '/auth': API_TARGET,
       '/audit': API_TARGET,
     },

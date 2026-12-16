@@ -619,6 +619,9 @@ TESSERACT_CMD: str | None = resolve_tesseract_cmd()
 # Authentication (app/modules/auth.py). ON unless AUTH_DISABLED=1, which opens every endpoint to anyone who can reach the server: for local
 # development and tests only, never with real documents on a shared machine.
 AUTH_ENABLED: bool = os.environ.get("AUTH_DISABLED", "") != "1"
+# The /api/v1 integration routes (app/modules/client_api.py) answer 404 unless a deployment turns them on with
+# INTEGRATION_API_ENABLED=1, so they are not exposed to a client by accident.
+INTEGRATION_API_ENABLED: bool = os.environ.get("INTEGRATION_API_ENABLED", "") == "1"
 PASSWORD_MIN_LENGTH: int = 12
 LOGIN_MAX_FAILURES: int = 5  # wrong passwords in a row before the account is locked
 LOGIN_LOCK_MINUTES: int = 15

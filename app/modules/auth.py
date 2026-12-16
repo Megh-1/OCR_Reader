@@ -63,6 +63,10 @@ RULES: dict[tuple[str, str], Optional[str]] = {
     ("GET", "/documents/batch"): "documents:read",
     ("GET", "/documents/batch/{batch_id}/status"): "documents:read",
     ("GET", "/documents/batch/{batch_id}/export"): "export",
+    # Version 1 of the integration API (app/modules/client_api.py): the same permissions as the batch routes it wraps.
+    ("POST", "/api/v1/awbs"): "upload",
+    ("GET", "/api/v1/awbs/{awb_id}"): "documents:read",
+    ("GET", "/api/v1/awbs/{awb_id}/result"): "export",
     ("GET", "/results"): "documents:read",
     ("GET", "/results/{result_id}"): "documents:read",
     ("GET", "/results/{result_id}/page"): "documents:read",

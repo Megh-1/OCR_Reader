@@ -7,6 +7,7 @@ from app import config
 from app.modules import audit, auth
 
 from app.modules.batch import router as batch_router
+from app.modules.client_api import router as client_api_router
 from app.modules.export import router as export_router
 from app.modules.housekeeping import router as housekeeping_router
 from app.modules.ingestion import router as ingestion_router
@@ -20,6 +21,8 @@ from app.runtime import configure_logging, configure_tesseract
 configure_tesseract()
 configure_logging()
 
+if config.INTEGRATION_API_ENABLED and not config.AUTH_ENABLED:
+    logging.getLogger(__name__).warning("INTEGRATION_API_ENABLED=1 with AUTH_DISABLED=1: /api/v1 is open to anyone who can reach this server")
 if not config.AUTH_ENABLED:
     logging.getLogger(__name__).warning("AUTH_DISABLED=1: every endpoint is open to anyone who can reach this server")
 
@@ -53,3 +56,4 @@ app.include_router(review_router)
 app.include_router(pipeline_router)
 app.include_router(batch_router)
 app.include_router(export_router)
+app.include_router(client_api_router)

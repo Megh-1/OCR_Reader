@@ -29,9 +29,24 @@ These are estimates for a pilot of a few hundred AWBs a day, not measurements; c
 - **App host:** 4 vCPU, 8 GB RAM, 100 GB SSD, Linux with Docker Engine 24+ and the compose plugin. Tesseract and page
   preparation run on the workers' CPU: one worker per 2 vCPU is a reasonable start. The database grows by roughly the size
   of the page images kept for review (a few hundred KB to ~1 MB per page) plus the originals until each document finishes.
-- **Model server:** a GPU machine running Ollama with `qwen3-vl:8b-instruct` and `glm-ocr` pulled. 16 GB of GPU memory or
-  more keeps both models loaded; with less, Ollama swaps them and each page takes longer. It needs no public address: only the
-  app host must reach it, and the port should be firewalled to that host.
+- **Model server:** an NVIDIA GPU machine running Ollama with `qwen3-vl:8b-instruct` and `glm-ocr` pulled, context length
+  12288 (`OLLAMA_CONTEXT_LENGTH=12288`, the setting every reported number was measured with). It needs no public address: only
+  the app host must reach it, and the port should be firewalled to that host. 16 GB system RAM, 20 GB disk for the models.
+
+  | Model (Ollama tag) | Download / weights | GPU memory when loaded (estimate) |
+  |---|---|---|
+  | `qwen3-vl:8b-instruct` (Q4_K_M) | 6.2 GB | ~8-10 GB: weights, vision encoder, KV cache for 12288 tokens |
+  | `glm-ocr` (bf16) | 2.7 GB | ~4-5 GB |
+
+  Download sizes are from ollama.com; the loaded figures are estimates, not measurements: check with `ollama ps` on the
+  pilot GPU and correct this table.
+
+  **One model at a time** (`OLLAMA_MAX_LOADED_MODELS=1`): the minimum is a **12 GB** GPU (e.g. RTX 3060 12 GB, RTX 4070,
+  T4 16 GB). Every page is read by both models, so Ollama unloads one and loads the other for each page: a few seconds per
+  swap from a fast SSD, paid twice per page. Set `OLLAMA_NUM_PARALLEL=2` to match the engines' `concurrency`.
+  **Both loaded** (the default when they fit): **16 GB or more** (T4, RTX 4080, A4000/L4 and up) removes the swaps and is
+  the recommendation for the pilot. Do not run other GPU work on the same card: when memory runs out Ollama falls back to
+  the CPU and a page takes minutes, which the engines' 120 s timeout turns into retries and then review.
 - **Backups:** space for the dumps elsewhere than the app host's disk (see [Backup](#backup)).
 
 ## Environment variables
@@ -97,7 +112,11 @@ Then install it in each client's trust store. Back up `caddy_data` (the backup s
 
 ## Backup
 
-    scripts/backup.sh [--out DIR] [--keep N]
+    scripts/backup.sh [--out DIR] [--keep N]                                         # Linux / macOS
+    powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 [-Out DIR] [-Keep N]  # Windows (PowerShell 5.1 or 7)
+
+The two scripts write the same files and `MANIFEST`, so either restore script reads either backup. Both take the compose
+and env files from `COMPOSE_FILE` and `ENV_FILE` when set (defaults as above).
 
 This runs against the live stack and writes `DIR/awb-pilot-<UTC time>/` (default `backups/`):
 
@@ -114,9 +133,13 @@ The dump contains personal data and password hashes. Keep `DIR` on encrypted sto
 
     15 2 * * * cd /srv/OCR_Reader && scripts/backup.sh --keep 14 >> /var/log/awb-backup.log 2>&1
 
+On Windows, a Task Scheduler task does the same: program `powershell.exe`, arguments
+`-NoProfile -ExecutionPolicy Bypass -File scripts\backup.ps1 -Out D:\awb-backups -Keep 14`, start in the repository folder.
+
 ## Restore
 
     scripts/restore.sh backups/awb-pilot-<time> [--with-certificates] [--with-profiles] [--yes]
+    powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 backups\awb-pilot-<time> [-WithCertificates] [-WithProfiles] [-Yes]
 
 The script runs these steps in order:
 
@@ -136,7 +159,9 @@ Everything written after the backup is lost, so take a fresh backup first if the
 3. Changed the state: submitted a second AWB, revoked the key, disabled the admin and deleted the profile file.
 4. Restored with `--with-certificates --with-profiles`.
 
-Afterwards the first AWB was back with the same state, and the second was gone (404). The key worked, the admin was active and the profile file was back. Every service was healthy and the UI answered over HTTPS. Repeat the test on the pilot host before go-live, and then every quarter.
+Afterwards the first AWB was back with the same state, and the second was gone (404). The key worked, the admin was active and the profile file was back. Every service was healthy and the UI answered over HTTPS.
+
+The same test was repeated on 2026-12-16 with `backup.ps1` and `restore.ps1` (Windows PowerShell 5.1, Docker Desktop), with the same result: the post-backup AWB 404, the revoked key and disabled admin back, the profile file back, all services healthy. `restore.ps1` also restored a backup made earlier by `backup.sh`, and `sha256sum --check` accepted the `MANIFEST` written by `backup.ps1`, so backups move between the two. Repeat the test on the pilot host before go-live, and then every quarter.
 
 ## Upgrade
 

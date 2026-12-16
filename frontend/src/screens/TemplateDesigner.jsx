@@ -211,6 +211,7 @@ export default function TemplateDesigner() {
           // this state, so anything not carried is silently dropped from the new version.
           checksum: f.checksum ?? null,
           validator: f.validator ?? null,
+          multiline: Boolean(f.multiline),
           // Same for the read options (a derived field, a pattern, a space-squash, an optional blank).
           fromField: f.from_field ?? null,
           extractPattern: f.extract_pattern ?? null,
@@ -491,6 +492,7 @@ export default function TemplateDesigner() {
           confidence_floor: Number(b.confidenceFloor),
           checksum: b.checksum ?? null,
           validator: b.validator ?? null,
+          multiline: Boolean(b.multiline),
           from_field: b.fromField ?? null,
           extract_pattern: b.extractPattern ?? null,
           squash_spaces: Boolean(b.squashSpaces),

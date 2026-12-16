@@ -329,6 +329,15 @@ RULE_ARTIFACT_CHARS: str = r"|_~[]{}/\:;`^" + "\u2014"
 # pulled into the value.
 TEXT_LAYER_MIN_WORD_OVERLAP: float = 0.5
 
+# Template scan (app/modules/box_assign.py). TEMPLATE_ASSIGN "crop" reads only inside each drawn box (as before); "grow" assigns the page's
+# words to fields from the boxes and recovers a value that spills out of its box. Off until measured (docs/template-extraction.md).
+TEMPLATE_ASSIGN: str = os.environ.get("TEMPLATE_ASSIGN", "crop")
+# Growing along a line stops at a gap wider than GROW_MAX_GAP of the line's median character widths, or GROW_MAX_X (page width) past the
+# box; growing down (multiline fields) takes at most GROW_MAX_LINES more lines.
+GROW_MAX_GAP: float = float(os.environ.get("GROW_MAX_GAP", "2.0"))
+GROW_MAX_X: float = float(os.environ.get("GROW_MAX_X", "0.15"))
+GROW_MAX_LINES: int = int(os.environ.get("GROW_MAX_LINES", "6"))
+
 # Embedded text is the document's own characters, so there is no recognition
 # uncertainty to report and Module 7's confidence gate is satisfied by
 # construction. That is only sound for text that really is digital-born - a

@@ -204,7 +204,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "shipper_name", "label": "Shipper Name", "bbox": [0.1013, 0.0525, 0.3114, 0.0639],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
         {"id": "shipper_address", "label": "Shipper Address", "bbox": [0.098, 0.060, 0.520, 0.102],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR, "multiline": True},
         # Top edge 0.1425, not the 0.1395 the PDF text layer suggests: the printed label's descender
         # ("g" of "Consignee's Name and Address", label ink down to y=0.1395 at 200 DPI) reached 2 rows
         # into the box. The value's own ink starts at 0.1450, so 0.1425 is the middle of the gap. Measured by
@@ -221,7 +221,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "consignee_name", "label": "Consignee Name", "bbox": [0.1013, 0.1425, 0.2117, 0.1548],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
         {"id": "consignee_address", "label": "Consignee Address", "bbox": [0.098, 0.150, 0.470, 0.204],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR, "multiline": True},
         # Bottom edge 0.2473, not the original 0.2506: unlike the two pairs above, there is no separate
         # "agent address" field to blame - this box was simply taller than the one line of agent-name
         # text it was meant to hold, and swallowed the printed city line below it ("BANGALORE") on the
@@ -268,7 +268,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "declared_value_customs", "label": "Declared Value for Customs", "bbox": [0.8366, 0.3504, 0.8777, 0.3705],
          "data_type": "string", "validation_regex": None, "validator": "amount_or_nvd", "confidence_floor": _AWB_FLOOR},
         {"id": "accounting_information", "label": "Accounting Information", "bbox": [0.5343, 0.2304, 0.6797, 0.2506],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR, "multiline": True},
 
         # --- cargo line -----------------------------------------------------
         {"id": "pieces_rcp", "label": "No. of Pieces (RCP)", "bbox": [0.1013, 0.4981, 0.1204, 0.5182],
@@ -284,7 +284,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "total_charge", "label": "Total", "bbox": [0.5637, 0.4981, 0.6202, 0.5182],
          "data_type": "string", "validation_regex": r"^[\d.,]{1,12}$", "confidence_floor": _AWB_FLOOR},
         {"id": "nature_of_goods", "label": "Nature and Quantity of Goods", "bbox": [0.7092, 0.4943, 0.956, 0.5129],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR, "multiline": True},
         {"id": "hs_code", "label": "HS Code", "bbox": [0.705, 0.516, 0.862, 0.538],
          "data_type": "string", "validation_regex": None, "validator": "hs_code", "confidence_floor": _AWB_FLOOR},
         {"id": "invoice_reference", "label": "Invoice Reference", "bbox": [0.705, 0.529, 0.885, 0.551],

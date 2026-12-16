@@ -79,6 +79,9 @@ class TemplateField(BaseModel):
     # A reusable validator type from app/modules/validators.py (iata_airport, date, amount_or_nvd, hs_code), applied on top of the
     # regex. Not tied to any document type: the same names serve an air waybill and an invoice. A failure is a rule finding.
     validator: Optional[Literal["iata_airport", "date", "amount_or_nvd", "hs_code"]] = None
+    # A value that may run over several printed lines (an address, a goods description). The template scan (app/modules/box_assign.py)
+    # may then follow it down below its box; a single-line field only grows along its line.
+    multiline: bool = False
     # Declared, deterministic selection from what was read - never a correction of it. The read
     # text is cut down to what a pattern or a flag names, and what is left is still exactly the
     # printed characters.

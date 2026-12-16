@@ -150,3 +150,43 @@ def test_the_awb_position_rule_is_only_for_the_awb_number():
 def test_a_matched_templates_box_still_vetoes_the_awb_position_rule():
     assert _layout(_awb_page()).associate("awb_number", GOOD_AWB, template_box=[0.70, 0.02, 0.95, 0.05]).confirmed
     assert _layout(_awb_page()).associate("awb_number", GOOD_AWB, template_box=[0.30, 0.40, 0.50, 0.50]).reason == "outside_template_box"
+
+
+# ------------------------------------------------------------------------------------------------ captions OCR misread
+
+def test_a_caption_misread_by_one_or_two_characters_is_still_found():
+    words = form(headings={"gross": ("Gross Weighl", 0.21, 0.450), "chargeable": ("Chorgeabie Weight", 0.35, 0.450)})
+    layout = _layout(words)
+    assert layout.associate("gross_weight", "250.0").confirmed  # "Weighl": one character off a six-letter word
+    assert layout.associate("chargeable_weight", "300.0").confirmed  # "Chorgeabie": two characters off a ten-letter word
+
+
+def test_a_caption_three_characters_off_is_not_a_caption():
+    words = form(headings={"chargeable": ("Chxrgxxble Weight", 0.35, 0.450)})
+    assert _layout(words).associate("chargeable_weight", "300.0").reason == "label_not_found"
+
+
+def test_short_caption_words_must_still_match_exactly():
+    words = form(headings={"carrier": ("Issued bv", 0.55, 0.070)})  # "bv" for "by": a two-letter word is not allowed an edit
+    assert _layout(words).associate("carrier", "Emirates").reason == "label_not_found"
+    six = form(headings={"gross": ("Gross Wieght", 0.21, 0.450)})  # two edits (a swap) in a six-letter word: one is the limit
+    assert _layout(six).associate("gross_weight", "250.0").reason == "label_not_found"
+
+
+def test_a_value_under_a_misread_neighbouring_caption_is_still_held():
+    # The chargeable weight caption is misread but still found; the gross weight caption is clean. Both readers copied the chargeable
+    # weight into the gross weight: the value belongs to the misread neighbour, so the gross weight is not associated.
+    words = form(headings={"chargeable": ("Chargeabie Weighl", 0.35, 0.450)})
+    result = _layout(words).associate("gross_weight", "300.0")
+    assert not result.confirmed and result.reason == "value_in_another_field"
+
+
+def test_a_slash_caption_printed_as_one_word_is_found():
+    words = form() + line("Requested Flight/Date", 0.30, 0.300) + line("EK123/14", 0.30, 0.316)
+    assert _layout(words).associate("flight_date", "EK123/14").confirmed
+    misread = form() + line("Requested FiighvDate", 0.30, 0.300) + line("EK123/14", 0.30, 0.316)  # as Tesseract read it on a scan
+    assert _layout(misread).associate("flight_date", "EK123/14").confirmed
+
+
+def test_values_are_never_matched_by_edit_distance():
+    assert _layout().associate("gross_weight", "250.1").reason == "value_not_under_label"

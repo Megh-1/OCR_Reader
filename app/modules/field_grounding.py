@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, field as dc_field
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 from rapidfuzz import fuzz
+from rapidfuzz.distance import Levenshtein
 
 Box = tuple[float, float, float, float]
 Word = tuple[str, Box]
@@ -89,7 +90,9 @@ WIDE_FIELDS = frozenset({
 })
 
 _STOPWORDS = frozenset({"of", "and", "the", "for", "or", "no", "on"})  # a heading may lose one of these to OCR
-TOKEN_SCORE = 80.0  # one heading word against one OCR word; words of three letters or fewer must match exactly
+# One heading word against one OCR word: an OCR misread of a caption is allowed this many edits (insert, delete or change one
+# character) by the heading word's length. Three letters or fewer must match exactly. Captions only: values are never matched this way.
+CAPTION_EDITS = ((3, 0), (6, 1), (99, 2))
 VALUE_SCORE = 90.0  # a text value against the words of a cell; a value with digits must match exactly
 VALUE_TOKEN_SCORE, VALUE_COVERAGE = 85.0, 0.9  # a multi-line value: the share of its words found in the cell
 SAME_LINE_GAP = 0.03  # between two words of one heading on a line
@@ -158,9 +161,9 @@ def _value_key(text: str) -> str:
 
 
 def _same_token(wanted: str, got: str) -> bool:
-    if len(wanted) <= 3:
-        return wanted == got
-    return fuzz.ratio(wanted, got) >= TOKEN_SCORE
+    """A caption word read by OCR as `got`: equal, or within CAPTION_EDITS edits of it."""
+    allowed = next(edits for length, edits in CAPTION_EDITS if len(wanted) <= length)
+    return wanted == got if allowed == 0 else Levenshtein.distance(wanted, got, score_cutoff=allowed) <= allowed
 
 
 def _cy(box: Sequence[float]) -> float:
@@ -192,8 +195,17 @@ class PageLayout:
     # ---------------------------------------------------------------- headings
 
     def _matches(self, phrase: str) -> list[tuple[float, list[int]]]:
-        """Every place `phrase` is printed: words continuing to the right on the same line, or on the next line under the heading so far."""
-        wanted = [t for t in (_token(p) for p in re.split(r"[\s/]+", phrase)) if t]
+        """Every place `phrase` is printed: words continuing to the right on the same line, or on the next line under the heading so far.
+        A slash may be printed with or without spaces round it, so "Flight/Date" can be one word or two."""
+        found = []
+        splits = {tuple(t for t in (_token(p) for p in re.split(r"[\s/]+", phrase)) if t)}
+        if "/" in phrase:
+            splits.add(tuple(t for t in (_token(p) for p in re.split(r"\s+", re.sub(r"\s*/\s*", "/", phrase))) if t))
+        for wanted in splits:
+            found.extend(self._matches_tokens(list(wanted)))
+        return found
+
+    def _matches_tokens(self, wanted: list[str]) -> list[tuple[float, list[int]]]:
         found = []
         for start, token in enumerate(self._tokens):
             if not wanted or not token or not _same_token(wanted[0], token):

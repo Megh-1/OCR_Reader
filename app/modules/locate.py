@@ -47,13 +47,20 @@ REGION_SCALE = 3  # a heading area is read again at this many times the page's r
 
 
 def region_words(image_bytes: bytes, region: tuple[float, float, float, float]) -> list[Word]:
-    """The words Tesseract reads in `region` (page fractions) of the page, enlarged REGION_SCALE times, in fractions of the whole page."""
+    """The words Tesseract reads in `region` (page fractions) of the page, enlarged REGION_SCALE times, in fractions of the whole page.
+    `image_bytes` is the OCR rendering the page's words came from (preprocessing.field_image_bytes: CLAHE-equalised), so the same
+    contrast profile is used. Cached per image and area, like page_words."""
+    return list(_region_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes, tuple(round(v, 4) for v in region)))
+
+
+@lru_cache(maxsize=256)
+def _region_cached(digest: str, image_bytes: bytes, region: tuple[float, float, float, float]) -> tuple[Word, ...]:  # noqa: ARG001
     image = Image.open(io.BytesIO(image_bytes)).convert("L")
     width, height = image.size
     x0, y0 = max(0, int(region[0] * width)), max(0, int(region[1] * height))
     x1, y1 = min(width, int(region[2] * width)), min(height, int(region[3] * height))
     if x1 - x0 < 8 or y1 - y0 < 8:
-        return []
+        return ()
     crop = image.crop((x0, y0, x1, y1))
     crop = crop.resize((crop.width * REGION_SCALE, crop.height * REGION_SCALE), Image.LANCZOS)
     data = pytesseract.image_to_data(crop, config="--psm 11", output_type=pytesseract.Output.DICT)
@@ -63,7 +70,7 @@ def region_words(image_bytes: bytes, region: tuple[float, float, float, float]) 
             continue
         s = REGION_SCALE
         words.append((text.strip(), ((x0 + x / s) / width, (y0 + y / s) / height, (x0 + (x + w) / s) / width, (y0 + (y + h) / s) / height)))
-    return words
+    return tuple(words)
 
 
 def _lines(boxes: list[tuple[float, float, float, float]]) -> list[list[float]]:

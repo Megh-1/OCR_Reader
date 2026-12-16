@@ -115,6 +115,20 @@ def test_nobody_gets_in_without_signing_in(method, rule, path):
         assert status == 401, f"{method} {rule} answered {status} to an anonymous caller"
 
 
+_STAFF_ONLY = sorted(
+    (m, rule, path) for m, rule, path in _requests()
+    if auth.RULES.get((m, rule)) not in (auth.PUBLIC, auth.SIGNED_IN, *auth.INTEGRATION_SCOPES)
+)
+
+
+@pytest.mark.parametrize("method,rule,path", _STAFF_ONLY)
+def test_a_client_key_with_every_scope_still_reaches_no_staff_route(method, rule, path):
+    """The other half of the closed door: a client's key, however scoped, is refused wherever a staff permission is needed."""
+    client, _owner = _key_client()
+    status = client.request(method, path).status_code
+    assert status == 403, f"{method} {rule} answered {status} to an integration key"
+
+
 def test_a_route_without_a_rule_is_refused(monkeypatch):
     monkeypatch.delitem(auth.RULES, ("GET", "/results"))
     assert _signed_in("admin").get("/results").status_code == 403

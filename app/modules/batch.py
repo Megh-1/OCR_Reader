@@ -103,7 +103,19 @@ def submit_batch(
             detail={"reason_code": "too_many_documents",
                     "message": f"{len(files)} documents submitted; a batch holds at most {BATCH_MAX_DOCUMENTS}"},
         )
+    uploads = read_uploads(files)
+    batch_id = enqueue_uploads(uploads, type_hint, principal, route="/documents/batch")
+    return BatchSubmitResponse(
+        batch_id=batch_id,
+        status="queued",
+        document_count=len(uploads),
+        documents=[BatchDocumentSubmitted(index=i, filename=name, status="queued") for i, (name, _) in enumerate(uploads)],
+        status_url=f"/documents/batch/{batch_id}/status",
+    )
 
+
+def read_uploads(files: list[UploadFile]) -> list[tuple[str, bytes]]:
+    """(filename, bytes) per upload; one file over MAX_UPLOAD_BYTES rejects the whole request (422)."""
     uploads = []
     for upload in files:
         data = upload.file.read()
@@ -114,7 +126,15 @@ def submit_batch(
                         "message": f"{upload.filename!r} exceeds the max size of {MAX_UPLOAD_BYTES} bytes"},
             )
         uploads.append((upload.filename or "unnamed", data))
+    return uploads
 
+
+def enqueue_uploads(uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str) -> str:
+    """
+    Records a batch of these uploads owned by the caller, enqueues one job per document and returns the batch_id.
+    Shared by POST /documents/batch and POST /v1/awbs (a batch of one), so both run the same worker, retries and audit.
+    503 if the queue is unreachable before anything is written, or fails part-way (the unqueued documents are marked failed).
+    """
     queue = get_queue()
     try:
         queue.connection.ping()
@@ -139,7 +159,7 @@ def submit_batch(
         ]
         session.add_all(records)
         # No file names: they often carry the AWB number, and the audit trail outlives the documents.
-        audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route="/documents/batch",
+        audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route=route,
                      files=[audit.file_facts(data) for _, data in uploads])
         session.commit()
         document_ids = [r.id for r in records]
@@ -164,14 +184,7 @@ def submit_batch(
                     "message": f"the queue failed after {enqueued} of {len(document_ids)} documents were queued; "
                                f"see the batch status for which"},
         )
-
-    return BatchSubmitResponse(
-        batch_id=batch_id,
-        status="queued",
-        document_count=len(uploads),
-        documents=[BatchDocumentSubmitted(index=i, filename=name, status="queued") for i, (name, _) in enumerate(uploads)],
-        status_url=f"/documents/batch/{batch_id}/status",
-    )
+    return batch_id
 
 
 def _fail_unqueued(document_ids: list[int], error: str) -> None:

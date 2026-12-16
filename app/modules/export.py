@@ -16,10 +16,12 @@ so `summary.emitted_basis` says how much of the file rests on a look and how muc
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
 from app.modules import audit
@@ -59,35 +61,43 @@ def export_batch(batch_id: str, strict: bool = Query(True), principal: Principal
         if batch is None or not principal.may_see(batch.owner):
             raise HTTPException(status_code=404, detail=f"No batch found for id {batch_id}")
         docs = session.scalars(select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id).order_by(BatchDocumentRecord.position)).all()
-        result_ids = [p["extraction_result_id"] for d in docs for p in (d.result or {}).get("pages", []) if p.get("extraction_result_id")]
-        records = {
-            r.id: r
-            for r in session.execute(select(ExtractionResultRecord.id, ExtractionResultRecord.template_id, ExtractionResultRecord.template_version, ExtractionResultRecord.template_matched, ExtractionResultRecord.fields).where(ExtractionResultRecord.id.in_(result_ids))).all()
-        } if result_ids else {}
+        return build_export(session, batch_id, docs, strict, principal)
 
-        counts = {"confirmed": 0, "accepted": 0, "auto": 0, "unverified": 0}
-        documents = []
-        for d in docs:
-            pages = []
-            for page in (d.result or {}).get("pages", []):
-                rid = page.get("extraction_result_id")
-                rec = records.get(rid)
-                if rec is None:
-                    pages.append({"recognised": False, "reason": page.get("reason") or "unknown"})
-                    continue
-                fields = {fid: export_field(f, strict) for fid, f in rec.fields.items()}
-                for f in fields.values():
-                    counts[f["status"]] += 1
-                pages.append(
-                    {
-                        "recognised": True, "template_id": rec.template_id if rec.template_matched else None,
-                        "template_version": rec.template_version if rec.template_matched else None,
-                        "reader": page.get("reader"), "result_id": rid,
-                        "complete": all(f["status"] != "unverified" for f in fields.values()),
-                        "fields": fields,
-                    }
-                )
-            documents.append({"filename": d.filename, "status": d.status, "error": d.error, "pages": pages})
+
+def build_export(session: Session, batch_id: str, docs: Sequence[BatchDocumentRecord], strict: bool, principal: Principal) -> dict:
+    """
+    The strict JSON of these documents of one batch, and an audit event that it was exported.
+    Shared by GET /documents/batch/{id}/export and GET /v1/awbs/{id}/result, so both return the same schema.
+    """
+    result_ids = [p["extraction_result_id"] for d in docs for p in (d.result or {}).get("pages", []) if p.get("extraction_result_id")]
+    records = {
+        r.id: r
+        for r in session.execute(select(ExtractionResultRecord.id, ExtractionResultRecord.template_id, ExtractionResultRecord.template_version, ExtractionResultRecord.template_matched, ExtractionResultRecord.fields).where(ExtractionResultRecord.id.in_(result_ids))).all()
+    } if result_ids else {}
+
+    counts = {"confirmed": 0, "accepted": 0, "auto": 0, "unverified": 0}
+    documents = []
+    for d in docs:
+        pages = []
+        for page in (d.result or {}).get("pages", []):
+            rid = page.get("extraction_result_id")
+            rec = records.get(rid)
+            if rec is None:
+                pages.append({"recognised": False, "reason": page.get("reason") or "unknown"})
+                continue
+            fields = {fid: export_field(f, strict) for fid, f in rec.fields.items()}
+            for f in fields.values():
+                counts[f["status"]] += 1
+            pages.append(
+                {
+                    "recognised": True, "template_id": rec.template_id if rec.template_matched else None,
+                    "template_version": rec.template_version if rec.template_matched else None,
+                    "reader": page.get("reader"), "result_id": rid,
+                    "complete": all(f["status"] != "unverified" for f in fields.values()),
+                    "fields": fields,
+                }
+            )
+        documents.append({"filename": d.filename, "status": d.status, "error": d.error, "pages": pages})
 
     total = sum(counts.values())
     audit.record_now("results.exported", principal.owner, batch_id=batch_id, strict=strict, documents=len(documents), result_ids=result_ids,

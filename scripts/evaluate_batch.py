@@ -46,6 +46,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 import httpx  # noqa: E402
 
+from scripts.api_auth import headers as api_headers  # noqa: E402
+
 from app.config import CONFIDENCE_AUTO_APPROVE_THRESHOLD  # noqa: E402
 from app.modules.validation import has_validator  # noqa: E402
 from scripts.evaluate_accuracy import (  # noqa: E402
@@ -140,7 +142,7 @@ def run(api: str, corpora: list[tuple[Path, dict]], type_hint: str | None, poll:
 
     files = [("files", (name, path.read_bytes(), "application/octet-stream")) for name, path, _ in entries]
     data = {"type_hint": type_hint} if type_hint else {}
-    with httpx.Client(base_url=api, timeout=120) as client:
+    with httpx.Client(base_url=api, timeout=120, headers=api_headers()) as client:
         started = time.perf_counter()
         resp = client.post("/documents/batch", files=files, data=data)
         resp.raise_for_status()

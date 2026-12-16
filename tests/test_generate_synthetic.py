@@ -13,9 +13,9 @@ import pytest
 
 pytest.importorskip("faker")
 VERDANA = Path("C:/Windows/Fonts/verdana.ttf")
-BASE = Path(__file__).parent / "fixtures" / "176060677362025-02-26-16-44AWBUploadDocument[1].pdf"
+BASE = next(iter(sorted((Path(__file__).parent / "fixtures").glob("*2025-02-26-16-44AWBUploadDocument*.pdf"))), Path("missing"))
 pytestmark = pytest.mark.skipif(
-    not (VERDANA.exists() and BASE.exists()), reason="needs the real waybill PDF in tests/fixtures and Verdana"
+    not (VERDANA.exists() and BASE.exists() and (Path(__file__).parent / "fixtures" / "synthetic_base_strings.json").exists()), reason="needs the real waybill PDF in tests/fixtures and Verdana"
 )
 
 from app.modules import ingestion  # noqa: E402
@@ -67,7 +67,7 @@ def test_none_of_the_source_documents_values_survive(generated):
         text = (out / name).read_bytes()
         words = ingestion.extract_text_layers(text)[0].words
         joined = " ".join(w.text for w in words)
-        for real in ("VTS", "TEAMGLOBAL", "KANEKAL", "IHSANULLAH", "06067736", "AMANATALI"):
+        for real in gen.base_strings()["must_not_appear"]:
             assert real not in joined, f"{real} survived in {name}"
 
 

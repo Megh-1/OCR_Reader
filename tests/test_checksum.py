@@ -19,8 +19,8 @@ AWB_REGEX = r"^\d{3}-?\s?\d{8}$"  # the air_waybill template's own pattern
 
 # The real values from the synthetic wide-framing camera photo: what the document
 # says, and what Tesseract read (one digit off, at confidence 88).
-REAL_NUMBER = "176-06067736"
-REAL_MISREAD = "176-06067726"
+REAL_NUMBER = "176-06480751"
+REAL_MISREAD = "176-14247731"
 
 
 def awb_field(checksum="iata_awb_mod7", regex=AWB_REGEX) -> TemplateField:
@@ -45,13 +45,13 @@ def with_check_digit(serial: int, prefix: str = "176") -> str:
 
 
 def test_the_real_waybill_number_passes_and_the_real_misread_fails():
-    assert _iata_awb_mod7(REAL_NUMBER) is True  # 606773 mod 7 = 6, check digit 6
-    assert _iata_awb_mod7(REAL_MISREAD) is False  # 606772 mod 7 = 5, check digit 6
+    assert _iata_awb_mod7(REAL_NUMBER) is True  # 648075 mod 7 = 1, check digit 1
+    assert _iata_awb_mod7(REAL_MISREAD) is False  # 1424773 mod 7 = 0, check digit 1
 
 
 @pytest.mark.parametrize("formatting", ["{p}-{s}{c}", "{p}{s}{c}", "{p} {s}{c}", "{p}-{s}{c} "])
 def test_separators_do_not_change_the_verdict(formatting):
-    text = formatting.format(p="176", s="0606773", c="6")
+    text = formatting.format(p="176", s="0648075", c="1")
     assert _iata_awb_mod7(text.strip()) is True
 
 
@@ -86,7 +86,7 @@ def test_single_digit_misreads_in_the_serial_are_caught_except_zero_seven_swaps(
 
 
 def test_a_value_the_check_cannot_parse_is_not_judged():
-    for unparseable in ("", "abc", "176-0606773", "176-060677366", "AAA-06067736"):
+    for unparseable in ("", "abc", "176-1234567", "176-123456756", "AAA-12345675"):
         assert _iata_awb_mod7(unparseable) is None
 
 

@@ -135,9 +135,9 @@ def test_when_gates_a_check_and_a_closed_gate_skips_it():
 
 def test_equal_compares_the_captured_part_case_insensitively():
     c = check(kind="equal", inputs=["flight", "carrier"], patterns={"flight": r"^([A-Z0-9]{2})\d{1,4}/"})
-    assert run(c, flight="EK0565/27FEB", carrier="EK") == "passed"
-    assert run(c, flight="EK0565/27FEB", carrier="ek") == "passed"
-    assert run(c, flight="EK0565/27FEB", carrier="QR") == "failed"
+    assert run(c, flight="EK0999/27FEB", carrier="EK") == "passed"
+    assert run(c, flight="EK0999/27FEB", carrier="ek") == "passed"
+    assert run(c, flight="EK0999/27FEB", carrier="QR") == "failed"
     assert run(c, flight="garbled", carrier="EK") == "skipped"  # pattern does not match
 
 
@@ -153,18 +153,18 @@ def test_one_of_uses_values_or_the_iso_list():
 
 def test_maps_to_skips_a_key_it_does_not_know():
     c = check(kind="maps_to", inputs=["awb"], target="carrier", patterns={"awb": r"^(\d{3})"}, table={"176": "EMIRATES"})
-    assert run(c, awb="176-06067736", carrier="EMIRATES") == "passed"
-    assert run(c, awb="176-06067736", carrier="QATAR") == "failed"
+    assert run(c, awb="176-06480751", carrier="EMIRATES") == "passed"
+    assert run(c, awb="176-06480751", carrier="QATAR") == "failed"
     assert run(c, awb="157-12345678", carrier="QATAR") == "skipped"  # another airline: no opinion
-    assert run(c, awb="176-06067736", carrier="") == "skipped"
+    assert run(c, awb="176-06480751", carrier="") == "skipped"
 
 
 # --------------------------------------------------------------------------- module 7
 
 
 REFERENCE = {
-    "awb_number": "176-06067736", "carrier": "EMIRATES", "first_carrier_code": "EK",
-    "flight_date": "EK0565/27FEB", "currency": "INR", "chargeable_weight": "65",
+    "awb_number": "176-06480751", "carrier": "EMIRATES", "first_carrier_code": "EK",
+    "flight_date": "EK0999/27FEB", "currency": "INR", "chargeable_weight": "65",
     "rate_charge": "170", "rate_class": "Q", "total_charge": "11050",
 }
 
@@ -190,6 +190,7 @@ def test_the_reference_values_pass_every_waybill_check():
     assert {o.check_id: o.status for o in summary.checks} == {
         "total_equals_weight_times_rate": "passed",
         "flight_prefix_matches_first_carrier": "passed",
+        "destination_code_matches_airport": "skipped",  # the reference values carry no destination
         "currency_is_iso_4217": "passed",
         "awb_prefix_matches_carrier": "passed",
     }
@@ -242,7 +243,9 @@ def test_a_passing_or_skipped_check_changes_nothing():
 
 
 def test_the_routing_template_keeps_only_the_checks_it_can_evaluate():
-    assert [c.id for c in AIR_WAYBILL_ROUTING.checks] == ["flight_prefix_matches_first_carrier", "currency_is_iso_4217"]
+    assert [c.id for c in AIR_WAYBILL_ROUTING.checks] == [
+        "flight_prefix_matches_first_carrier", "destination_code_matches_airport", "currency_is_iso_4217",
+    ]
 
 
 # --------------------------------------------------------------------------- suggestions

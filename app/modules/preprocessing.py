@@ -640,3 +640,124 @@ def preprocess_image(
         deskew_method=deskew_method,
         deskew_applied=abs(applied_angle) >= SKEW_ANGLE_NOOP_THRESHOLD,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase A additions (nothing above this line was changed): orientation in 90-degree steps, and the colour-preserving profile for the page engines.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OrientationEstimate:
+    """What Tesseract's orientation detection says about a page. `rotate_cw` is the turn, in degrees CLOCKWISE (0/90/180/270), that makes the
+    page upright. Measured on real DEV pages rotated counter-clockwise by 90/180/270 it reports exactly that angle, so turning clockwise by it
+    undoes the rotation. 0 with confidence 0.0 when the detector could not say (too little text, Tesseract or its osd data missing)."""
+
+    rotate_cw: int
+    confidence: float
+    method: str  # "osd" | "unavailable"
+
+
+@dataclass
+class OrientedPage:
+    image_bytes: bytes  # the SAME bytes object that came in when no turn was applied
+    estimate: OrientationEstimate
+    applied_cw: int  # 0 when the page was left alone
+
+
+@dataclass
+class VlmInput:
+    image_bytes: bytes  # the SAME bytes object that came in when nothing was applied
+    applied: list[str]  # any of "perspective", "deskew", "resolution"
+    skew_angle_applied: float = 0.0
+    document_detected: bool = False
+    final_dpi: float = 0.0
+    final_size: tuple[int, int] = (0, 0)  # (width, height)
+    skipped: Optional[str] = None  # "text_native": a page with a text layer is upright by construction and is not touched
+
+
+def estimate_orientation(gray: np.ndarray) -> OrientationEstimate:
+    """Orientation of an upright-or-turned page from Tesseract OSD, on a copy scaled so the long edge is ORIENTATION_OSD_LONG_EDGE_PX. Never
+    raises. Reuses the OSD call `estimate_skew_via_osd` makes, but keeps the confidence, which that function discards."""
+    from pytesseract import Output
+
+    from app.config import ORIENTATION_OSD_LONG_EDGE_PX
+
+    try:
+        scale = ORIENTATION_OSD_LONG_EDGE_PX / max(gray.shape[:2])
+        work = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1.0 else gray
+        osd = pytesseract.image_to_osd(Image.fromarray(work), output_type=Output.DICT)
+        turn = int(osd["rotate"]) % 360
+        if turn not in (0, 90, 180, 270):
+            return OrientationEstimate(0, 0.0, "unavailable")
+        return OrientationEstimate(turn, float(osd.get("orientation_conf", 0.0)), "osd")
+    except Exception:  # noqa: BLE001 - too little text, no osd data, no Tesseract: the page is simply not turned
+        return OrientationEstimate(0, 0.0, "unavailable")
+
+
+def rotate_cardinal(image: np.ndarray, degrees_cw: int) -> np.ndarray:
+    """Turns an image clockwise by 0/90/180/270 degrees: exact (no interpolation) and the canvas becomes the turned page."""
+    code = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}.get(degrees_cw % 360)
+    return image if code is None else cv2.rotate(image, code)
+
+
+def correct_orientation(image_bytes: bytes, min_confidence: float, estimate: Optional[OrientationEstimate] = None) -> OrientedPage:
+    """Turns a raster page by the angle OSD proposes, when its confidence is at least `min_confidence`; otherwise returns the input bytes
+    unchanged. A turn is exact, so nothing but the page's orientation changes (the PNG keeps its dpi tag)."""
+    pil = Image.open(io.BytesIO(image_bytes))
+    if estimate is None:
+        estimate = estimate_orientation(np.array(pil.convert("L")))
+    if estimate.rotate_cw == 0 or estimate.confidence < min_confidence:
+        return OrientedPage(image_bytes, estimate, 0)
+    turned = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[estimate.rotate_cw]
+    out = io.BytesIO()
+    dpi = pil.info.get("dpi")
+    pil.convert("RGB").transpose(turned).save(out, format="PNG", **({"dpi": dpi} if dpi else {}))
+    return OrientedPage(out.getvalue(), estimate, estimate.rotate_cw)
+
+
+def preprocess_for_vlm(image_bytes: bytes, text_native: bool = False, skew: Optional[SkewEstimate] = None, source_dpi: Optional[float] = None) -> VlmInput:
+    """
+    The image the page engines are shown when READER_VLM_INPUT=preprocessed. Built from the same steps `preprocess_image` uses, minus the ones
+    that suit Tesseract and not a vision model: the page stays COLOUR and keeps its text and table lines (no denoising, no binarising, no
+    ruled-line removal, no CLAHE).
+
+      1. a page boundary is found (detect_document_quad) -> the page is flattened (four_point_transform): rotation, perspective and framing;
+      2. otherwise the skew is estimated (`skew` when the caller already has it) and removed (correct_rotation) when it is within
+         DESKEW_MAX_ANGLE_CORRECTION; the canvas GROWS (expand=True), because no template coordinates have to be protected here;
+      3. the resolution is normalised (normalize_resolution: TARGET_DPI, MAX_UPSCALE_FACTOR and OCR_TARGET_LONG_EDGE_PX apply as everywhere else;
+         the page reader still scales anything above its own long-edge cap down).
+
+    A page with a text layer (text_native) is returned untouched: it is a PDF render, upright by construction. When no step changes anything the
+    input bytes object is returned as is. Orientation in 90-degree steps is NOT done here: it is done once, earlier, for every path.
+    """
+    if text_native:
+        return VlmInput(image_bytes, [], skipped="text_native")
+
+    pil = Image.open(io.BytesIO(image_bytes))
+    dpi = _infer_source_dpi(pil, source_dpi)
+    bgr = decode_image(image_bytes)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    applied: list[str] = []
+    skew_applied = 0.0
+
+    corners = detect_document_quad(gray)
+    if corners is not None:
+        bgr = four_point_transform(bgr, corners)
+        applied.append("perspective")
+    else:
+        estimate = skew if skew is not None else estimate_skew_angle(gray)
+        if SKEW_ANGLE_NOOP_THRESHOLD <= abs(estimate.angle) <= DESKEW_MAX_ANGLE_CORRECTION:
+            bgr = correct_rotation(bgr, estimate.angle, expand=True)
+            skew_applied = estimate.angle
+            applied.append("deskew")
+
+    resized, final_dpi = normalize_resolution(bgr, dpi)
+    if resized is not bgr:
+        applied.append("resolution")
+        bgr = resized
+
+    size = (bgr.shape[1], bgr.shape[0])
+    if not applied:
+        return VlmInput(image_bytes, [], 0.0, corners is not None, final_dpi, size)
+    return VlmInput(encode_image(bgr), applied, skew_applied, corners is not None, final_dpi, size)

@@ -22,15 +22,15 @@ dangerous than an honest refusal." It refuses to trust a value on confidence alo
 
 ## Finding 1 — the case you were probably looking at is correct, not broken
 
-The most visible row in Review right now is `flight_date`, shown as `EK0565/27FEB` at
+The most visible row in Review right now is `flight_date`, shown as `EK0999/27FEB` at
 confidence 74.5, marked **format check failed**. At a glance this looks like the system
-rejecting the *right* answer. It isn't — the displayed value is `EKO565/27FEB` (a
+rejecting the *right* answer. It isn't — the displayed value is `EKO999/27FEB` (a
 **letter O**, not a zero) in a monospace font where the two are hard to tell apart on
 screen. Byte-for-byte, from the API:
 
 ```
-EKO565/27FEB   ['E','K','O',...]   confidence 74.5   format_invalid   <- what was actually read
-EK0565/27FEB   ['E','K','0',...]   confidence 80.0   (accepted)        <- the correct value, elsewhere
+EKO999/27FEB   ['E','K','O',...]   confidence 74.5   format_invalid   <- what was actually read
+EK0999/27FEB   ['E','K','0',...]   confidence 80.0   (accepted)        <- the correct value, elsewhere
 ```
 
 This is *the exact misread* the `flight_date` regex (added in Step 1 of this project)
@@ -50,9 +50,9 @@ below them — even on the clean digital PDF, at 100% confidence, with **no OCR
 involved at all**:
 
 ```
-shipper_name    -> "VTS TF AIR SYSTEMS PVT LTD SURVEY"      (should stop at "LTD")
-consignee_name  -> "VTS CLIMA LLC 13-C, PLOT NO."            (should stop at "LLC")
-agent_name      -> "TEAMGLOBAL LOGISTICS PVT LTD BANGA"      (should stop at "LTD")
+shipper_name    -> "ZQX KM AIR SYSTEMS PVT LTD SURVEY"      (should stop at "LTD")
+consignee_name  -> "ZQX FRIGO LLC 13-C, PLOT NO."            (should stop at "LLC")
+agent_name      -> "BLUEHARBOR LOGISTICS PVT LTD BANGA"      (should stop at "LTD")
 ```
 
 **Root cause, confirmed from the template and the code, not guessed:**
@@ -100,7 +100,7 @@ that measurement pass right after if you want it fixed properly.
 Every misclassified field is one of: the Finding 2 bleed (most common), a genuine OCR
 character error on a low-quality/skewed synthetic photo, or a perspective-warp case
 where the box shifts and the *front* of a name gets clipped instead (`AIR SYSTEMS PVT
-LTD` losing `VTS TF ` — a different, already-documented limitation of the page-warp
+LTD` losing `ZQX KM ` — a different, already-documented limitation of the page-warp
 coordinate mapping, not new). This is one waybill rendered 20-40 ways, so these
 percentages describe how the *rendering conditions* behave, not a general accuracy
 claim across real-world waybills — the same caveat that's been true since Step 0.

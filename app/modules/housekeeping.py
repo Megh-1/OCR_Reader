@@ -15,11 +15,13 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 
 from app.db import SessionLocal
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
@@ -42,7 +44,7 @@ def _require_confirmation(body: ConfirmedRequest) -> None:
         raise HTTPException(status_code=422, detail="This permanently deletes data; send {\"confirm\": true} to proceed.")
 
 
-def clear_pending_review(batch_id: Optional[str] = None, field_id: Optional[str] = None) -> dict:
+def clear_pending_review(batch_id: Optional[str] = None, field_id: Optional[str] = None, actor: str = audit.SYSTEM) -> dict:
     """Delete every PENDING review entry (of one batch and/or one field, when given). Resolved entries stay. A cleared
     value is not settled: it stays in its result as the machine's read, and the strict JSON export leaves it blank."""
     with SessionLocal() as session:
@@ -58,11 +60,13 @@ def clear_pending_review(batch_id: Optional[str] = None, field_id: Optional[str]
             counts[r.entry_type] = counts.get(r.entry_type, 0) + 1
         if rows:
             session.execute(delete(ReviewQueueRecord).where(ReviewQueueRecord.id.in_([r.id for r in rows])))
+            audit.record(session, "deletion.review_entries", actor, batch_id=batch_id, field_id=field_id, by_type=counts,
+                         queue_ids=sorted(r.id for r in rows))
         session.commit()
     return {"deleted": sum(counts.values()), "by_type": counts}
 
 
-def clear_history() -> dict:
+def clear_history(actor: str = audit.SYSTEM) -> dict:
     """Delete batches, their documents, extraction results and pending review entries; keep resolved review entries and
     the results they refer to. Raises HistoryBusyError while any document is still being processed."""
     with SessionLocal() as session:
@@ -83,6 +87,8 @@ def clear_history() -> dict:
         docs = session.execute(delete(BatchDocumentRecord)).rowcount
         batches = session.execute(delete(BatchRecord)).rowcount
         results = session.execute(delete(ExtractionResultRecord).where(ExtractionResultRecord.id.not_in(kept_ids))).rowcount if kept_ids else session.execute(delete(ExtractionResultRecord)).rowcount
+        audit.record(session, "deletion.history", actor, batches=batches, documents=docs, results=results, pending_review_entries=pending,
+                     results_kept_for_evidence=len(kept_ids))
         session.commit()
     clear_trust_cache()
     return {"batches": batches, "documents": docs, "results": results, "pending_review_entries": pending, "results_kept_for_evidence": len(kept_ids)}
@@ -95,18 +101,18 @@ class HistoryBusyError(Exception):
 
 
 @router.post("/review/clear")
-def post_clear_review(body: ConfirmedRequest) -> dict:
+def post_clear_review(body: ConfirmedRequest, principal: Principal = Depends(caller)) -> dict:
     _require_confirmation(body)
     try:
-        return clear_pending_review(body.batch_id, body.field_id)
+        return clear_pending_review(body.batch_id, body.field_id, actor=principal.owner)
     except ReviewEntryNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/documents/history/clear")
-def post_clear_history(body: ConfirmedRequest) -> dict:
+def post_clear_history(body: ConfirmedRequest, principal: Principal = Depends(caller)) -> dict:
     _require_confirmation(body)
     try:
-        return clear_history()
+        return clear_history(actor=principal.owner)
     except HistoryBusyError as exc:
         raise HTTPException(status_code=409, detail=f"{exc} Wait for the running batch to finish, then try again.")

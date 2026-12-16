@@ -5,7 +5,7 @@
 A web application for an airline's cargo team: upload AWBs (PDF, scan, phone photo), get one JSON record per AWB, with as little human review as possible. AWBs first; other document types later as a new schema plus rules on the same reader and review screen.
 
 * Reader: page engines read the whole page with NO template (pretrained Qwen3-VL, GLM-OCR); crop engines (our Qwen2.5-VL LoRA, Tesseract) run only when a template matches. Engines are configuration.
-* Checks: grounding (value is on the page), AWB rules (mod-7, formats, cross-field), agreement of two readers. auto = grounded AND rules AND agreement. Otherwise spot_check or review.
+* Checks: grounding (value is on the page), field association (under its own label), AWB rules (mod-7, formats, cross-field), agreement of two readers. auto only when all pass and a suitable validator exists, on every path (app/modules/eligibility.py, docs/approval-policy.md). Otherwise spot_check or review.
 * App: upload, Results, Review (page with source highlighted), strict JSON export. Login, roles, audit trail and HTTPS are required before anyone outside the team uses it.
 
 ## How we measure (non-negotiable)
@@ -27,6 +27,7 @@ A web application for an airline's cargo team: upload AWBs (PDF, scan, phone pho
 
 * Tests use the separate idp_pipeline_test database (root conftest.py sets DATABASE_URL before any app import).
 * A new backend route prefix needs an entry in both frontend/vite.config.js and frontend/nginx.conf.
+* A new route needs an access rule in app/modules/auth.py (RULES), or it is refused.
 * Inside Docker, localhost is the container: reach host tunnels via host.docker.internal. On this laptop even that fails for the GPU ssh tunnel, so the demo stack runs from the venv (scripts/run_local_stack.sh).
 * OMP_THREAD_LIMIT=1 for Tesseract in containers (runtime.configure_tesseract does it).
 * PDF invisible text (render mode 3) is OCR output, not a real text layer.

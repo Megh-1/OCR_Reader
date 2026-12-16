@@ -22,6 +22,7 @@ MIN_SCORE_SHORT = 90.0  # ... for a source text of 4 characters or fewer ("BEY" 
 CLUSTER_TOKEN_SCORE = 85.0  # one word of the value against one OCR word
 CLUSTER_COVERAGE = 0.6  # the share of the value's words the group must cover
 CLUSTER_DX, CLUSTER_DY = 0.45, 0.12  # how far apart (fractions of the page) words of one value may sit
+AMBIGUITY_MARGIN = 5.0  # another run scoring within this of the best one is an equally plausible place: the value was not located
 Word = tuple[str, tuple[float, float, float, float]]
 
 
@@ -40,6 +41,36 @@ def _words_cached(digest: str, image_bytes: bytes) -> tuple[Word, ...]:  # noqa:
 
 def page_words(image_bytes: bytes) -> tuple[Word, ...]:
     return _words_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes)
+
+
+REGION_SCALE = 3  # a heading area is read again at this many times the page's resolution: printed captions are small
+
+
+def region_words(image_bytes: bytes, region: tuple[float, float, float, float]) -> list[Word]:
+    """The words Tesseract reads in `region` (page fractions) of the page, enlarged REGION_SCALE times, in fractions of the whole page.
+    `image_bytes` is the OCR rendering the page's words came from (preprocessing.field_image_bytes: CLAHE-equalised), so the same
+    contrast profile is used. Cached per image and area, like page_words."""
+    return list(_region_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes, tuple(round(v, 4) for v in region)))
+
+
+@lru_cache(maxsize=256)
+def _region_cached(digest: str, image_bytes: bytes, region: tuple[float, float, float, float]) -> tuple[Word, ...]:  # noqa: ARG001
+    image = Image.open(io.BytesIO(image_bytes)).convert("L")
+    width, height = image.size
+    x0, y0 = max(0, int(region[0] * width)), max(0, int(region[1] * height))
+    x1, y1 = min(width, int(region[2] * width)), min(height, int(region[3] * height))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return ()
+    crop = image.crop((x0, y0, x1, y1))
+    crop = crop.resize((crop.width * REGION_SCALE, crop.height * REGION_SCALE), Image.LANCZOS)
+    data = pytesseract.image_to_data(crop, config="--psm 11", output_type=pytesseract.Output.DICT)
+    words: list[Word] = []
+    for text, conf, x, y, w, h in zip(data["text"], data["conf"], data["left"], data["top"], data["width"], data["height"]):
+        if not text.strip() or float(conf) < 0:
+            continue
+        s = REGION_SCALE
+        words.append((text.strip(), ((x0 + x / s) / width, (y0 + y / s) / height, (x0 + (x + w) / s) / width, (y0 + (y + h) / s) / height)))
+    return tuple(words)
 
 
 def _lines(boxes: list[tuple[float, float, float, float]]) -> list[list[float]]:
@@ -74,14 +105,13 @@ def locate(words: tuple[Word, ...] | list[Word], source_text: str) -> list[list[
     return _cluster(words, lowered, needle.split())
 
 
-def _cluster(words, lowered: list[str], tokens: list[str]) -> list[list[float]]:
-    """A form's columns break the page's reading order, so a multi-line value is not one run of OCR words. Fall back to the words that match
-    the value's own words one by one (>= 85 each) and keep the group that sits together on the page and covers most of them."""
+def _clusters(words, lowered: list[str], tokens: list[str]) -> list[list[int]]:
+    """The groups of page words that each cover most of the value's own words. Only the largest ones, and only groups sharing no word."""
     wanted = [t for t in dict.fromkeys(tokens) if len(t) >= 3]
     if len(wanted) < 2:
         return []
     hits = [(t, i) for t in wanted for i, w in enumerate(lowered) if fuzz.ratio(t, w) >= CLUSTER_TOKEN_SCORE]
-    best: list[int] = []
+    groups: list[list[int]] = []
     for _, seed in hits:
         sx, sy = words[seed][1][0], words[seed][1][1]
         chosen: dict[str, int] = {}
@@ -89,8 +119,53 @@ def _cluster(words, lowered: list[str], tokens: list[str]) -> list[list[float]]:
             x, y = words[i][1][0], words[i][1][1]
             if abs(x - sx) <= CLUSTER_DX and abs(y - sy) <= CLUSTER_DY:
                 chosen.setdefault(t, i)
-        if len(chosen) > len(best):
-            best = sorted(chosen.values())
-    if len(best) < max(2, int(len(wanted) * CLUSTER_COVERAGE + 0.999)):
+        groups.append(sorted(chosen.values()))
+    size = max((len(g) for g in groups), default=0)
+    if size < max(2, int(len(wanted) * CLUSTER_COVERAGE + 0.999)):
         return []
-    return _lines(sorted((words[i][1] for i in best), key=lambda b: (round(b[1], 2), b[0])))
+    out: list[list[int]] = []
+    taken: set[int] = set()
+    for group in groups:  # in the order the words were met, so the first of equals is the one locate() marks
+        if len(group) == size and not taken.intersection(group):
+            taken.update(group)
+            out.append(group)
+    return out
+
+
+def _group_lines(words, group: list[int]) -> list[list[float]]:
+    return _lines(sorted((words[i][1] for i in group), key=lambda b: (round(b[1], 2), b[0])))
+
+
+def _cluster(words, lowered: list[str], tokens: list[str]) -> list[list[float]]:
+    """A form's columns break the page's reading order, so a multi-line value is not one run of OCR words. Fall back to the words that match
+    the value's own words one by one (>= 85 each) and keep the group that sits together on the page and covers most of them."""
+    groups = _clusters(words, lowered, tokens)
+    return _group_lines(words, groups[0]) if groups else []
+
+
+def find_matches(words: tuple[Word, ...] | list[Word], source_text: str) -> list[list[list[float]]]:
+    """Every distinct place on the page that could be where `source_text` was read, best first, each as its line boxes. One entry: the value
+    is located. Several: it is printed more than once (or something almost like it is), and picking one would be a guess."""
+    needle = " ".join(source_text.lower().split())
+    if not needle or not words:
+        return []
+    count = len(needle.split())
+    lowered = [w[0].lower() for w in words]
+    threshold = MIN_SCORE_SHORT if len(needle) <= 4 else MIN_SCORE
+    scored: list[tuple[float, int, int]] = []
+    for size in sorted({max(1, count - 1), count, count + 1}):
+        for start in range(0, len(words) - size + 1):
+            score = fuzz.ratio(" ".join(lowered[start:start + size]), needle)
+            if score >= threshold:
+                scored.append((score, size, start))
+    if not scored:
+        return [_group_lines(words, g) for g in _clusters(words, lowered, needle.split())]
+    top = max(s[0] for s in scored)
+    taken: set[int] = set()
+    out: list[list[list[float]]] = []
+    for score, size, start in sorted((s for s in scored if s[0] >= top - AMBIGUITY_MARGIN), key=lambda s: (-s[0], abs(s[1] - count), s[2])):
+        span = range(start, start + size)
+        if not taken.intersection(span):
+            taken.update(span)
+            out.append(_lines([words[i][1] for i in span]))
+    return out

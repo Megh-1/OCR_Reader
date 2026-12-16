@@ -41,10 +41,10 @@ def test_field_definitions_cover_exactly_the_template_fields():
 
 
 def test_a_valid_reply_is_parsed_per_field_with_its_source_text():
-    h = _reply(_full({"awb_number": "176-06067736", "carrier": "EMIRATES"}))
+    h = _reply(_full({"awb_number": "176-06480751", "carrier": "EMIRATES"}))
     r = _read(h)
     assert r.ok and r.reason is None and r.attempts == 1
-    assert r.fields["awb_number"].value == "176-06067736" and r.fields["awb_number"].source_text == "176-06067736"
+    assert r.fields["awb_number"].value == "176-06480751" and r.fields["awb_number"].source_text == "176-06480751"
     assert r.fields["shipper_name"].value == ""
     body = h.calls[0]
     assert body["temperature"] == 0 and body["response_format"]["type"] == "json_schema"
@@ -59,14 +59,74 @@ def test_the_prompt_names_every_field_and_carries_no_document_value():
 
 
 def test_a_partial_reply_fills_the_missing_fields_with_blanks():
-    r = _read(_reply(json.dumps({"awb_number": {"value": "123-45678901", "source_text": "x"}})))
-    assert r.ok and r.fields["awb_number"].value == "123-45678901" and r.fields["total_prepaid"].value == ""
+    r = _read(_reply(json.dumps({"awb_number": {"value": "123-55255869", "source_text": "x"}})))
+    assert r.ok and r.fields["awb_number"].value == "123-55255869" and r.fields["total_prepaid"].value == ""
     assert set(r.fields) == set(pr.FIELD_IDS)
 
 
 def test_a_reply_in_a_code_fence_or_with_plain_string_cells_still_parses():
     fenced = "```json\n" + json.dumps({"carrier": "SOME AIRLINE"}) + "\n```"
     assert _read(_reply(fenced)).fields["carrier"].value == "SOME AIRLINE"
+
+
+
+def test_a_reply_with_unescaped_printed_quotes_keeps_every_field_and_every_character():
+    # GLM-OCR's reply on a page whose accounting box prints quotation marks (DEV document 11 failed in every run).
+    reply = '{\n  "carrier": "SOME AIR",\n  "accounting_information": ""SAMPLE NOTE" ABC",\n  "pieces_rcp": "2"\n}'
+    r = _read(_reply(reply))
+    assert r.ok and r.attempts == 1
+    assert r.fields["accounting_information"].value == '"SAMPLE NOTE" ABC'
+    assert r.fields["carrier"].value == "SOME AIR" and r.fields["pieces_rcp"].value == "2"
+
+
+def test_the_line_fallback_refuses_a_reply_it_cannot_read_line_by_line():
+    for reply in ('{\n  "carrier": "A "B" C", "awb_number": "1"\n}',     # two entries on one line
+                  '{\n  "carrier": "A "B" C",\n  some prose\n}',        # a line that is not an entry
+                  '{\n  "carrier": "A "B"",\n  "carrier": "X"\n}'):     # a repeated key
+        r = _read(_reply(reply))
+        assert not r.ok and r.reason == "reader_failed"
+
+
+_IDS = ["carrier", "pieces_rcp"]
+
+
+def _values(body: str):
+    out = pr.parse_reply(body, _IDS)
+    return None if out is None else {k: v.value for k, v in out.items()}
+
+
+def test_the_line_fallback_keeps_printed_quotes_exactly_as_read():
+    assert _values('{\n "carrier": "A "B" C",\n "pieces_rcp": "2"\n}') == {"carrier": 'A "B" C', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": ""X"",\n "pieces_rcp": "2"\n}') == {"carrier": '"X"', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A "B", C",\n "pieces_rcp": "2"\n}') == {"carrier": 'A "B", C', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A \\"B\\" "C"",\n "pieces_rcp": "2"\n}') == {"carrier": 'A "B" "C"', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A "B"",\n "pieces_rcp": 2\n}') == {"carrier": 'A "B"', "pieces_rcp": "2"}
+    assert _values('```json\n{\n "carrier": "A "B"",\n "pieces_rcp": "2"\n}\n```') == {"carrier": 'A "B"', "pieces_rcp": "2"}
+
+
+def test_the_line_fallback_accepts_a_trailing_comma_without_changing_any_value():
+    assert _values('{\n "carrier": "A",\n "pieces_rcp": "2",\n}') == {"carrier": "A", "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A "B"",\n "pieces_rcp": "2",\n}') == {"carrier": 'A "B"', "pieces_rcp": "2"}
+
+
+def test_the_line_fallback_keeps_valid_backslash_escapes_and_refuses_doubtful_ones():
+    assert _values('{\n "carrier": "A\\\\B "C"",\n "pieces_rcp": "2"\n}') == {"carrier": 'A\\B "C"', "pieces_rcp": "2"}
+    for body in ('{\n "carrier": "A\\B "C"",\n "pieces_rcp": "2"\n}',      # not a JSON escape
+                 '{\n "carrier": "ABC\\",\n "pieces_rcp": "2"\n}',         # the closing quote is escaped
+                 '{\n "carrier": "A\\\\"B",\n "pieces_rcp": "2"\n}'):      # an escaped backslash, then a bare quote
+        assert _values(body) is None
+
+
+def test_the_line_fallback_refuses_malformed_and_truncated_replies():
+    for body in ('{\n "carrier": "A "B"",\n "carrier": "X"\n}',               # a repeated key
+                 '{\n "carrier" "A "B"",\n "pieces_rcp": "2"\n}',             # no colon
+                 '{\n "carrier": "A "B,\n "pieces_rcp": "2"\n}',              # an unterminated value
+                 '{"carrier": "A "B"", "pieces_rcp": "2"}',                   # not one field per line
+                 '{\n "carrier": "A "B"\n C",\n "pieces_rcp": "2"\n}',        # a value broken over two lines
+                 '{\n "carrier": {"value": "A "B"", "source_text": "x"},\n "pieces_rcp": "2"\n}',  # a nested cell
+                 '{\n "carrier": "A "B"",\n "pieces_rcp": "2',               # truncated: no closing brace
+                 '{\n "carrier": {\n  "value": "A "B"",\n  "source_text": "x"\n }'):  # truncated after an inner brace
+        assert _values(body) is None
 
 
 def test_invalid_json_is_retried_once_then_every_field_is_blank_with_reader_failed():
@@ -108,8 +168,8 @@ def test_the_page_is_scaled_down_never_up():
 
 
 def test_normaliser_repairs_by_type_and_leaves_the_rest():
-    assert pr.normalise_value("awb_number", "205-6129 0482") == "205-61290482"
-    assert pr.normalise_value("awb_number", "20561290482") == "205-61290482"
+    assert pr.normalise_value("awb_number", "205-8434 0115") == "205-84340115"
+    assert pr.normalise_value("awb_number", "20584340115") == "205-84340115"
     assert pr.normalise_value("total_prepaid", "237.390.00") == "237,390.00"
     assert pr.normalise_value("gross_weight", "AS 500.00") == "500.00"
     assert pr.normalise_value("total_charge", "1,234.00") == "1,234.00"

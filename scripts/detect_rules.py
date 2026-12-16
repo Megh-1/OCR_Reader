@@ -2,7 +2,7 @@
 Finds the long printed rules of a ruled form in a page image: horizontal rules as (x0, x1, y) and vertical ones as (x, y0, y1),
 page fractions - the same shape scripts/make_crops.py reads for its cell geometry.
 
-  python scripts/detect_rules.py data/real_awb/Easy/17606067736....pdf data/real_awb/work/rules_M.json
+  python scripts/detect_rules.py data/real_awb/Easy/<name>-....pdf data/real_awb/work/rules_M.json
 
 A form whose PDF carries its rules as vector drawings could read them exactly; most scans and raster forms cannot, so this
 detects them from the rendered page (a morphological opening with a long line, the method that matched 22 of 22 rules on five

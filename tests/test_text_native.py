@@ -147,13 +147,13 @@ def test_text_native_fields_extract_with_zero_tesseract_calls(client, unique_doc
 
 
 def test_multi_word_multi_line_field_reads_in_reading_order():
-    pdf = text_pdf([("SURVEY NO.13/1", 72, 100), ("KANEKAL VILLAGE", 72, 112), ("elsewhere", 72, 400)])
+    pdf = text_pdf([("SURVEY NO.99/9", 72, 100), ("SAMPURA VILLAGE", 72, 112), ("elsewhere", 72, 400)])
     layer = extract_text_layers(pdf)[0]
     both_lines = [(72 - 3) / PAGE_W, (100 - 14) / PAGE_H, (72 + 100) / PAGE_W, (112 + 6) / PAGE_H]
 
     result = extract_field_from_text_layer(layer, field("address", both_lines))
 
-    assert result.raw_text == "SURVEY NO.13/1 KANEKAL VILLAGE"
+    assert result.raw_text == "SURVEY NO.99/9 SAMPURA VILLAGE"
 
 
 def test_a_neighbouring_line_grazing_the_box_is_not_pulled_in():

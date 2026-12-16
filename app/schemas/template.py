@@ -76,6 +76,9 @@ class TemplateField(BaseModel):
     # template is saved instead of silently checking nothing. Only add a name
     # here for an algorithm the domain actually defines.
     checksum: Optional[Literal["iata_awb_mod7"]] = None
+    # A reusable validator type from app/modules/validators.py (iata_airport, date, amount_or_nvd, hs_code), applied on top of the
+    # regex. Not tied to any document type: the same names serve an air waybill and an invoice. A failure is a rule finding.
+    validator: Optional[Literal["iata_airport", "date", "amount_or_nvd", "hs_code"]] = None
     # Declared, deterministic selection from what was read - never a correction of it. The read
     # text is cut down to what a pattern or a flag names, and what is left is still exactly the
     # printed characters.
@@ -86,7 +89,7 @@ class TemplateField(BaseModel):
     #                read. Must name a field that is not itself derived (no chains).
     # extract_pattern  a regex with exactly ONE capture group, searched case-insensitively in the
     #                text; the group is the value, "" when nothing matches.
-    # squash_spaces  remove all whitespace from the value ("176-0669 1322" -> "176-06691322").
+    # squash_spaces  remove all whitespace from the value ("176-2757 2790" -> "176-27572790").
     # optional       (derived fields only) the source can legitimately hold no such value. A
     #                confidently read source with no match is then an accepted blank, not a
     #                failure; that blank is still shown to a person as a spot check (never auto),
@@ -196,7 +199,7 @@ class TemplateHints(BaseModel):
     """
 
 
-CheckKind = Literal["product", "sum", "equal", "one_of", "maps_to"]
+CheckKind = Literal["product", "sum", "equal", "one_of", "maps_to", "same_airport"]
 _CHECK_ID = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -221,9 +224,11 @@ class TemplateCheck(BaseModel):
       equal     the two inputs agree (after `patterns`, case-insensitive)
       one_of    inputs[0] is one of `values` or the built-in `lookup` list
       maps_to   table[inputs[0]] == the target field; an input not in the table is skipped
+      same_airport  inputs[0] (an IATA code) and inputs[1] (a printed airport) are the same airport or city on the bundled
+                list (app/modules/airports.py); skipped when either is not on it
 
     `patterns` maps a field id to a regex with exactly ONE capture group; the group is what is
-    compared, so "EK0565/27FEB" can be compared as "EK". There is no expression language and
+    compared, so "EK0999/27FEB" can be compared as "EK". There is no expression language and
     nothing is evaluated as code.
     """
 
@@ -253,6 +258,8 @@ class TemplateCheck(BaseModel):
             problems.append("one_of needs exactly 1 input and either values or a lookup")
         if self.kind == "maps_to" and (n != 1 or not self.target or not self.table):
             problems.append("maps_to needs exactly 1 input, a target and a table")
+        if self.kind == "same_airport" and n != 2:
+            problems.append("same_airport needs exactly 2 inputs: a code, then a printed airport")
         for field_id, pattern in self.patterns.items():
             try:
                 groups = re.compile(pattern).groups

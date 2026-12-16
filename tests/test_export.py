@@ -11,6 +11,7 @@ from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.models.extraction_result import ExtractionResultRecord
 from app.modules import review_queue
 from app.modules.review_groups import bulk_accept
+from tests.review_fixtures import with_evidence
 
 
 def _field(value, tier, needs_review=False):
@@ -19,7 +20,7 @@ def _field(value, tier, needs_review=False):
 
 def _result(template_id, fields):
     with SessionLocal() as session:
-        row = ExtractionResultRecord(template_id=template_id, template_version=1, extracted_at=datetime.now(timezone.utc), overall_status="needs_review", fields={k: {"field_id": k, **v} for k, v in fields.items()})
+        row = ExtractionResultRecord(template_id=template_id, template_version=1, extracted_at=datetime.now(timezone.utc), overall_status="needs_review", fields={k: {"field_id": k, **v} for k, v in fields.items()}, **with_evidence(fields))
         session.add(row)
         session.commit()
         return row.id

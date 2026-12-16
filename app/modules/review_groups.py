@@ -6,8 +6,9 @@ Three things, all built on the queue rows Module 9 already writes:
 * groups: pending entries gathered so one look settles many - the same value read in the same field on many
   documents ("value"), or every pending field of one document ("document").
 * bulk accept: confirm many spot checks at once. The SERVER decides what may be bulk-accepted (only a spot check
-  with a value in it - never something Module 7 rejected, never "nothing found"), and it holds a random sample of
-  every bulk accept back for an individual look, so what was accepted unseen is also measured.
+  with a value in it - never something Module 7 rejected, never "nothing found" - and only when the page can show
+  where the value is: app/modules/evidence.py), and it holds a random sample of every bulk accept back for an
+  individual look, so what was accepted unseen is also measured. Bulk correction needs the same evidence.
 * evidence: of the values a person checked one at a time, how many were right, and the exact upper bound on the
   machine's true error rate. This is what has to be shown before a field is trusted without a person.
 """
@@ -21,15 +22,18 @@ from collections import defaultdict
 from types import SimpleNamespace
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 import app.config as config
 from app.db import SessionLocal
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
 from app.modules import trust
+from app.modules.evidence import evidence_for
 from app.modules.review_queue import VALUE_ENTRY_TYPES, ReviewEntryNotFoundError, apply_confirmed_value, batch_scope, reader_by_result
 from app.modules.template_store import get_template_version
 from app.schemas.review_queue import FieldReviewPayload, SpotCheckPayload
@@ -37,7 +41,8 @@ from app.utils.stats import clean_checks_needed, clopper_pearson_upper
 
 router = APIRouter()
 
-BULK_ELIGIBLE_WHY = trust.TRUSTABLE_WHY
+# "unconfirmed" is left out: a value not tied to the page or to its field is looked at on its own.
+BULK_ELIGIBLE_WHY = (*trust.TRUSTABLE_WHY, "needs_second_reader")
 MIN_AUDIT_FRACTION = 0.05  # a bulk accept always leaves at least this share (and at least one entry) for a person
 DEFAULT_AUDIT_FRACTION = 0.10
 
@@ -64,6 +69,13 @@ def bulk_refusal(row: Optional[ReviewQueueRecord]) -> Optional[str]:
     return None
 
 
+def evidence_refusals(session, rows) -> dict[int, str]:
+    """row id -> "evidence_<status>" for every value row whose place on the page cannot be shown reliably. Such a value is resolved one at a time."""
+    pairs = {r.id: (r.payload["extraction_result_id"], r.payload["field_id"]) for r in rows}
+    found = evidence_for(session, pairs.values())
+    return {i: f"evidence_{found[pair]['status']}" for i, pair in pairs.items() if not found[pair]["reliable"]}
+
+
 class BulkRefusedError(Exception):
     def __init__(self, refused: dict[int, str]):
         super().__init__(f"{len(refused)} entries cannot be bulk-accepted")
@@ -75,12 +87,15 @@ class BulkAcceptRequest(BaseModel):
     audit_fraction: float = Field(default=DEFAULT_AUDIT_FRACTION, ge=MIN_AUDIT_FRACTION, le=0.5)
 
 
-def bulk_accept(entry_ids: list[int], audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None) -> dict:
+def bulk_accept(
+    entry_ids: list[int], audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None, actor: str = audit.SYSTEM,
+) -> dict:
     ids = list(dict.fromkeys(entry_ids))
     rng = rng or random.Random()
     with SessionLocal() as session:
         rows = {r.id: r for r in session.execute(select(ReviewQueueRecord).where(ReviewQueueRecord.id.in_(ids))).scalars()}
         refused = {i: reason for i in ids if (reason := bulk_refusal(rows.get(i))) is not None}
+        refused |= evidence_refusals(session, [rows[i] for i in ids if i not in refused])
         if refused:
             raise BulkRefusedError(refused)  # all or nothing: no partial bulk accept
 
@@ -90,15 +105,15 @@ def bulk_accept(entry_ids: list[int], audit_fraction: float = DEFAULT_AUDIT_FRAC
             if i in held:
                 row.payload = {**row.payload, "audit": True}
             else:
-                apply_confirmed_value(session, row, SpotCheckPayload.model_validate(row.payload).original_value, via="bulk")
+                apply_confirmed_value(session, row, SpotCheckPayload.model_validate(row.payload).original_value, via="bulk", actor=actor)
         session.commit()
     return {"accepted": [i for i in ids if i not in held], "held_for_audit": sorted(held)}
 
 
 @router.post("/review/bulk")
-def post_bulk_accept(body: BulkAcceptRequest) -> dict:
+def post_bulk_accept(body: BulkAcceptRequest, principal: Principal = Depends(caller)) -> dict:
     try:
-        return bulk_accept(body.entry_ids, body.audit_fraction)
+        return bulk_accept(body.entry_ids, body.audit_fraction, actor=principal.owner)
     except BulkRefusedError as exc:
         raise HTTPException(status_code=422, detail={"message": str(exc), "refused": {str(k): v for k, v in exc.refused.items()}})
 
@@ -127,7 +142,10 @@ class BulkCorrectRequest(BaseModel):
     audit_fraction: float = Field(default=DEFAULT_AUDIT_FRACTION, ge=MIN_AUDIT_FRACTION, le=0.5)
 
 
-def bulk_correct(entry_ids: list[int], corrected_value: str, audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None) -> dict:
+def bulk_correct(
+    entry_ids: list[int], corrected_value: str, audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None,
+    actor: str = audit.SYSTEM,
+) -> dict:
     """One typed value written to every entry of a group, bar a random sample held back for a person to look at alone.
     All or nothing. Every entry must be the same field of the same template version, and the value must satisfy that
     field's own format rule (the rule Module 7 would apply), so a typo cannot be fanned out over a whole group."""
@@ -139,6 +157,7 @@ def bulk_correct(entry_ids: list[int], corrected_value: str, audit_fraction: flo
     with SessionLocal() as session:
         rows = {r.id: r for r in session.execute(select(ReviewQueueRecord).where(ReviewQueueRecord.id.in_(ids))).scalars()}
         refused = {i: reason for i in ids if (reason := correct_refusal(rows.get(i))) is not None}
+        refused |= evidence_refusals(session, [rows[i] for i in ids if i not in refused])
         if refused:
             raise BulkRefusedError(refused)
         result_of = {i: rows[i].payload["extraction_result_id"] for i in ids}
@@ -159,15 +178,15 @@ def bulk_correct(entry_ids: list[int], corrected_value: str, audit_fraction: flo
             if i in held:
                 rows[i].payload = {**rows[i].payload, "audit": True}
             else:
-                apply_confirmed_value(session, rows[i], value, via="bulk")
+                apply_confirmed_value(session, rows[i], value, via="bulk", actor=actor)
         session.commit()
     return {"corrected": [i for i in ids if i not in held], "held_for_audit": sorted(held), "value": value}
 
 
 @router.post("/review/bulk-correct")
-def post_bulk_correct(body: BulkCorrectRequest) -> dict:
+def post_bulk_correct(body: BulkCorrectRequest, principal: Principal = Depends(caller)) -> dict:
     try:
-        return bulk_correct(body.entry_ids, body.corrected_value, body.audit_fraction)
+        return bulk_correct(body.entry_ids, body.corrected_value, body.audit_fraction, actor=principal.owner)
     except BulkRefusedError as exc:
         raise HTTPException(status_code=422, detail={"message": str(exc), "refused": {str(k): v for k, v in exc.refused.items()}})
 
@@ -185,11 +204,13 @@ def agreed_rows(session, batch_id: Optional[str] = None) -> list[ReviewQueueReco
         scope = batch_scope(session, batch_id)
         rows = [r for r in rows if scope.holds(r.entry_type, r.id, r.payload)]
     legacy = reader_by_result(session) if any(r.payload.get("reader") is None for r in rows) else {}
-    return [
+    agreed = [
         r for r in rows
         if (r.payload.get("reader") or legacy.get(r.payload["extraction_result_id"])) == "vlm"
         and r.payload["confidence"] >= config.VLM_GATED_CONFIDENCE
     ]
+    unshowable = evidence_refusals(session, agreed)
+    return [r for r in agreed if r.id not in unshowable]
 
 
 @router.get("/review/agreed")
@@ -211,7 +232,7 @@ class AcceptAgreedRequest(BaseModel):
 
 
 @router.post("/review/accept-agreed")
-def post_accept_agreed(body: AcceptAgreedRequest) -> dict:
+def post_accept_agreed(body: AcceptAgreedRequest, principal: Principal = Depends(caller)) -> dict:
     """The server picks the entries (the client cannot widen the set), then runs the ordinary bulk accept, audit sample
     included. Resolutions are `bulk`, so none of it counts as evidence for trusting a field."""
     with SessionLocal() as session:
@@ -221,7 +242,7 @@ def post_accept_agreed(body: AcceptAgreedRequest) -> dict:
             raise HTTPException(status_code=404, detail=str(exc))
     if not ids:
         return {"accepted": [], "held_for_audit": []}
-    return bulk_accept(ids, body.audit_fraction)
+    return bulk_accept(ids, body.audit_fraction, actor=principal.owner)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -277,6 +298,7 @@ def _value_groups(rows, results, include_rejected: bool = False) -> list[dict]:
                 "accept_ok": all(bulk_refusal(r) is None for r, _ in members),
                 "entry_ids": [r.id for r, _ in members],
                 "result_ids": [p.extraction_result_id for _, p in members],
+                "entries": [{"id": r.id, "result_id": p.extraction_result_id, "bulk_ok": bulk_refusal(r) is None} for r, p in members],
             }
         )
     groups.sort(key=lambda g: (-g["count"], g["template_id"], g["field_id"], g["value"]))
@@ -370,6 +392,23 @@ def _document_groups(rows, results) -> list[dict]:
     return groups
 
 
+def _attach_evidence(session, groups: list[dict]) -> None:
+    """Adds each entry's evidence to the groups being returned; an entry without reliable evidence is not bulk_ok, and a value group holding one
+    is not accept_ok. The tier-based rules are unchanged: evidence can only take eligibility away."""
+    def pair(group, entry):
+        return (entry.get("result_id", group.get("result_id")), entry.get("field_id", group.get("field_id")))
+
+    found = evidence_for(session, [pair(g, e) for g in groups for e in g["entries"]])
+    for g in groups:
+        for e in g["entries"]:
+            e["evidence"] = found[pair(g, e)]
+            e["bulk_ok"] = e["bulk_ok"] and e["evidence"]["reliable"]
+        if g["kind"] == "value":
+            g["accept_ok"] = g["accept_ok"] and all(e["evidence"]["reliable"] for e in g["entries"])
+        else:
+            g["needs_person"] = sum(1 for e in g["entries"] if not e["bulk_ok"])
+
+
 @router.get("/review/groups")
 def review_groups(
     by: str = Query("value", pattern="^(value|document|field)$"),
@@ -393,7 +432,10 @@ def review_groups(
     )
     if template_id is not None:
         groups = [g for g in groups if g["template_id"] == template_id]
-    return {"by": by, "total": len(groups), "groups": groups[offset : offset + limit]}
+    page = groups[offset : offset + limit]
+    with SessionLocal() as session:
+        _attach_evidence(session, page)  # only for what is returned: a first look at an older result reads its page
+    return {"by": by, "total": len(groups), "groups": page}
 
 
 # ---------------------------------------------------------------------------------------------------------

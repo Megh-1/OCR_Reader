@@ -173,7 +173,7 @@ def test_a_worker_completes_every_document_and_the_status_carries_the_results(cl
         assert doc["pages_done"] == doc["page_count"] == 1
         page = doc["result"]["pages"][0]
         assert page["confirmed"] is True and page["result"]["fields"]["name"]["value"] == "John Doe"
-        assert page["result"]["fields"]["name"]["approval_tier"] == "auto"
+        assert page["result"]["fields"]["name"]["approval_tier"] == "spot_check"  # one reader is never enough (eligibility.py)
     assert extraction_count(name_template) == 2
     assert all(r.payload is None for r in rows(batch_id))  # done with the uploads
 
@@ -247,7 +247,7 @@ def test_a_retry_resumes_at_the_first_unfinished_page(client, redis_conn, monkey
     """Finished pages have already written results and review entries; redoing them would duplicate both."""
     seen = []
 
-    def fake_process_page(page_bytes, page_index, type_hint, text_layer=None):
+    def fake_process_page(page_bytes, page_index, type_hint, text_layer=None, owner=None):
         seen.append(page_index)
         if page_index == 1 and seen.count(1) == 1:
             raise RuntimeError("page 2 hit a snag")
@@ -332,7 +332,7 @@ def test_a_failed_attempt_with_no_retries_left_is_failed_and_drops_its_upload(cl
 
 
 def test_a_half_finished_document_reports_its_progress_but_not_a_result(client, redis_conn, monkeypatch):
-    def page_two_fails(page_bytes, page_index, type_hint, text_layer=None):
+    def page_two_fails(page_bytes, page_index, type_hint, text_layer=None, owner=None):
         if page_index == 1:
             raise RuntimeError("page 2 hit a snag")
         return PageResult(page_index=page_index, confirmed=False, reason="no_match")

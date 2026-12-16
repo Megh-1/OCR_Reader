@@ -54,7 +54,7 @@ rnd = random.Random(3)
 
 def canonical(f: dict) -> dict:
     """The reference-form generator writes the HS code and invoice the way the reference prints them ("HS CODE: 84159000",
-    "INV: EX/KA/0057/24-25"); the labels, and so the model's answers, carry the code and the number alone."""
+    "INV: EX/ZZ/0099/24-25"); the labels, and so the model's answers, carry the code and the number alone."""
     f = dict(f)
     f["hs_code"] = re.sub(r"^\s*HS\s*CODE\s*[:.]?\s*", "", f.get("hs_code", ""), flags=re.I)
     f["invoice_reference"] = re.sub(r"^\s*INV\s*[:.]?\s*", "", f.get("invoice_reference", ""), flags=re.I)

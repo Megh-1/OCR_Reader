@@ -98,7 +98,7 @@ def test_an_answer_that_fails_the_format_is_kept_but_flagged_as_invalid():
 
 def test_a_declared_selection_is_applied_before_the_format_is_checked():
     awb = field("awb", wf.AWB, squash_spaces=True, extract_pattern=r"(\d{3}\s*-?\s*\d{4}\s*\d{4})")
-    assert D.staged(awb, {0: "176-0669 1322"}) == ("176-06691322", 0, True)
+    assert D.staged(awb, {0: "176-2757 2790"}) == ("176-27572790", 0, True)
 
 
 def test_reply_parsing():
@@ -113,8 +113,8 @@ def test_reply_parsing():
 
 
 def test_the_awb_check_digit_and_the_arithmetic_corroborate_only_what_they_cover():
-    assert D.checked_fields({"awb_number": "176-06067736"}) == {"awb_number"}  # 0606773 mod 7 = 6
-    assert D.checked_fields({"awb_number": "176-06067737"}) == set()
+    assert D.checked_fields({"awb_number": "176-06480751"}) == {"awb_number"}  # 0648075 mod 7 = 1
+    assert D.checked_fields({"awb_number": "176-06480752"}) == set()
     assert D.checked_fields({"chargeable_weight": "10.00", "rate_charge": "2.50", "total_charge": "25.00"}) == {"chargeable_weight", "rate_charge", "total_charge"}
     assert D.checked_fields({"chargeable_weight": "10.00", "rate_charge": "2.50", "total_charge": "25.10"}) == set()
     sums = {"prepaid_weight_charge": "100.00", "total_other_charges_agent": "5.00", "total_other_charges_carrier": "", "total_prepaid": "105.00"}
@@ -349,8 +349,8 @@ def test_a_template_without_a_reader_keeps_every_text_native_page_on_the_text_la
 
 def test_the_layers_words_become_exact_word_reader_tokens():
     from app.models.text_layer import TextLayer, TextWord
-    layer = TextLayer(words=(TextWord("176-06067736", (0.7, 0.02, 0.8, 0.03)), TextWord("  ", (0, 0, 0.1, 0.1))))
-    assert R.layer_tokens(layer) == [("176-06067736", 0.7, 0.02, 0.8, 0.03, 100.0)]
+    layer = TextLayer(words=(TextWord("176-06480751", (0.7, 0.02, 0.8, 0.03)), TextWord("  ", (0, 0, 0.1, 0.1))))
+    assert R.layer_tokens(layer) == [("176-06480751", 0.7, 0.02, 0.8, 0.03, 100.0)]
 
 
 def test_read_page_refuses_what_it_cannot_do_before_calling_the_service(monkeypatch):

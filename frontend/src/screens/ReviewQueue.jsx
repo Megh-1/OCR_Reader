@@ -11,21 +11,20 @@ import {
   listReviewQueue,
   resolveFieldReview,
   resolveNewTemplateNeeded,
-  resultImageUrl,
 } from '@/api';
 import { EmptyState, PageHeader } from '@/components/bits';
 import { ConfidenceGauge } from '@/components/ConfidenceGauge';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { FieldCrop } from '@/components/FieldCrop';
+import { FieldEvidence } from '@/components/FieldEvidence';
 import GroupedReview from '@/components/GroupedReview';
-import { PageHighlight } from '@/components/PageHighlight';
+import { PageQualityNote } from '@/components/PageQualityNote';
 import { TierBadge, TierMark } from '@/components/TierBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, Kbd } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
 import { navigate } from '@/lib/nav';
-import { AUTO_THRESHOLD, reasonText, SPOT_WHY } from '@/lib/tiers';
+import { AUTO_THRESHOLD, reasonText, SPOT_WHY, WHY_SHORT } from '@/lib/tiers';
 import { cn, fmtConf, timeAgo } from '@/lib/utils';
 
 const CONFIDENT = 80; // a rejected read at or above this is "confident but failed a check": the case to surface first
@@ -50,7 +49,7 @@ function urgency(entry) {
   const t = tierOf(entry);
   const conf = entry.payload.confidence ?? 0;
   if (t === 'review') return (isContradiction(entry) ? 0 : 1) * 1000 - conf;
-  if (t === 'spot_check') return 2000 + (entry.payload.why === 'no_validator' ? 0 : 1000) - conf;
+  if (t === 'spot_check') return 2000 + (['no_validator', 'unconfirmed'].includes(entry.payload.why) ? 0 : 1000) - conf;
   return 5000;
 }
 
@@ -353,8 +352,10 @@ export default function ReviewQueue({ param, onQueueChange }) {
 const GROUPS = [
   ['contradiction', 'Looked right but failed a check', (e) => tierOf(e) === 'review' && isContradiction(e)],
   ['review', 'Needs review', (e) => tierOf(e) === 'review' && !isContradiction(e)],
+  ['unconfirmed', 'Spot check · not tied to its field', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'unconfirmed'],
   ['unverified', 'Spot check · no format rule', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'no_validator'],
   ['spot', 'Spot check · confidence under 90', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'below_auto_threshold'],
+  ['single', 'Spot check · no second reader', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'needs_second_reader'],
   ['blank', 'Spot check · optional value not found', (e) => tierOf(e) === 'spot_check' && e.payload.why === 'blank_optional'],
   ['template', 'Unrecognized documents', (e) => tierOf(e) === 'template'],
 ];
@@ -424,7 +425,7 @@ function QueueRow({ entry, selected, onClick, context }) {
             ))
           ) : (
             <Badge tone="warning" size="sm">
-              {p.why === 'no_validator' ? 'No format rule' : p.why === 'blank_optional' ? 'Not found' : 'Low confidence'}
+              {WHY_SHORT[p.why] ?? p.why}
             </Badge>
           )}
         </span>
@@ -455,7 +456,6 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
   const inputRef = useRef(null);
 
   const field = context?.template?.fields.find((f) => f.id === p.field_id);
-  const pageFirst = Boolean(context?.result?.fields?.[p.field_id]?.engines?.length); // read by page engines: show the whole page, not a template box
   const confidence = p.confidence ?? context?.result?.fields?.[p.field_id]?.confidence ?? null;
   const contra = isContradiction(entry);
 
@@ -496,6 +496,10 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
   const checks = [
     { label: 'Format rule', state: p.reasons?.includes('format_invalid') ? 'fail' : regex },
     { label: 'Check digit', state: p.reasons?.includes('check_digit_invalid') ? 'fail' : field?.checksum ? 'pass' : 'none' },
+    ...(field?.validator
+      ? [{ label: `Validator (${field.validator})`,
+           state: p.reasons?.some((r) => ['airport_not_listed', 'date_invalid', 'amount_or_nvd_invalid', 'hs_code_invalid'].includes(r)) ? 'fail' : 'pass' }]
+      : []),
     {
       label: field ? `Minimum confidence (${Math.round(field.confidence_floor * 100)})` : 'Minimum confidence',
       state: p.reasons?.includes('low_confidence') ? 'fail' : 'pass',
@@ -547,7 +551,7 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
               )
             ) : (
               <>
-                <strong>Probably right, worth a quick look.</strong> {SPOT_WHY[p.why]}
+                <strong>{p.why === 'unconfirmed' ? 'Not confirmed.' : 'Probably right, worth a quick look.'}</strong> {SPOT_WHY[p.why]}
               </>
             )}
           </p>
@@ -558,29 +562,10 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
             <CardHeader>
               <CardTitle>Where it was read from</CardTitle>
             </CardHeader>
-            {pageFirst ? (
-              <div className="bg-surface-sunken p-4">
-                <PageHighlight resultId={p.extraction_result_id} fieldId={p.field_id} tier={tier} sourceText={context?.result?.fields?.[p.field_id]?.source_text} />
-              </div>
-            ) : (
-            <div className="flex flex-col gap-4 bg-surface-sunken p-4">
-              <div className="overflow-hidden rounded-md border border-border bg-white">
-                {field ? (
-                  <FieldCrop src={resultImageUrl(p.extraction_result_id)} bbox={field.bbox} tier={tier} />
-                ) : (
-                  <div className="h-40 bg-surface-sunken" />
-                )}
-              </div>
-              {field && (
-                <div className="flex items-end gap-4">
-                  <div className="w-40 shrink-0 overflow-hidden rounded-sm border border-border">
-                    <FieldCrop src={resultImageUrl(p.extraction_result_id)} bbox={field.bbox} tier={tier} mode="page" />
-                  </div>
-                  <p className="text-xs text-foreground-secondary">The small page shows where this box sits. The larger image is exactly the area the system read.</p>
-                </div>
-              )}
+            <PageQualityNote resultId={p.extraction_result_id} className="mx-4 mb-3" />
+            <div className="bg-surface-sunken p-4">
+              <FieldEvidence key={entry.id} full resultId={p.extraction_result_id} fieldId={p.field_id} tier={tier} />
             </div>
-            )}
           </Card>
 
           <div className="flex flex-col gap-4">

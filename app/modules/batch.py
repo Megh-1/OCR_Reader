@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from redis.exceptions import RedisError
 from rq import Retry, get_current_job
 from sqlalchemy import select
@@ -41,6 +41,8 @@ from app.config import (
     MAX_UPLOAD_BYTES,
 )
 from app.db import SessionLocal
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.modules.ingestion import IngestionError
@@ -82,7 +84,9 @@ def _batch_status(counts: dict[str, int]) -> str:
 
 
 @router.post("/documents/batch", response_model=BatchSubmitResponse, status_code=202)
-def submit_batch(files: list[UploadFile] = File(...), type_hint: Optional[str] = Form(None)) -> BatchSubmitResponse:
+def submit_batch(
+    files: list[UploadFile] = File(...), type_hint: Optional[str] = Form(None), principal: Principal = Depends(caller),
+) -> BatchSubmitResponse:
     """
     Accepts several documents, records them, enqueues one job each and returns a
     batch_id without processing anything. Nothing is enqueued unless the whole
@@ -124,7 +128,7 @@ def submit_batch(files: list[UploadFile] = File(...), type_hint: Optional[str] =
     batch_id = uuid.uuid4().hex
     now = _now()
     with SessionLocal() as session:
-        session.add(BatchRecord(id=batch_id, created_at=now, type_hint=type_hint))
+        session.add(BatchRecord(id=batch_id, created_at=now, type_hint=type_hint, owner=principal.owner))
         # The models declare no relationship(), so SQLAlchemy does not know the documents depend on
         # the batch row and may insert them first (it did, and hit the foreign key).
         session.flush()
@@ -134,6 +138,9 @@ def submit_batch(files: list[UploadFile] = File(...), type_hint: Optional[str] =
             for i, (name, data) in enumerate(uploads)
         ]
         session.add_all(records)
+        # No file names: they often carry the AWB number, and the audit trail outlives the documents.
+        audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route="/documents/batch",
+                     files=[audit.file_facts(data) for _, data in uploads])
         session.commit()
         document_ids = [r.id for r in records]
 
@@ -179,10 +186,13 @@ def _fail_unqueued(document_ids: list[int], error: str) -> None:
 
 
 @router.get("/documents/batch", response_model=list[BatchSummary])
-def list_batches(limit: int = Query(20, ge=1, le=100)) -> list[BatchSummary]:
+def list_batches(limit: int = Query(20, ge=1, le=100), principal: Principal = Depends(caller)) -> list[BatchSummary]:
     """Recent batches, newest first, with per-status document counts (no results, no payloads)."""
     with SessionLocal() as session:
-        batches = session.scalars(select(BatchRecord).order_by(BatchRecord.created_at.desc()).limit(limit)).all()
+        query = select(BatchRecord).order_by(BatchRecord.created_at.desc()).limit(limit)
+        if principal.only_own is not None:
+            query = query.where(BatchRecord.owner == principal.only_own)
+        batches = session.scalars(query).all()
         ids = [b.id for b in batches]
         rows = session.execute(
             select(BatchDocumentRecord.batch_id, BatchDocumentRecord.status).where(BatchDocumentRecord.batch_id.in_(ids))
@@ -198,10 +208,10 @@ def list_batches(limit: int = Query(20, ge=1, le=100)) -> list[BatchSummary]:
 
 
 @router.get("/documents/batch/{batch_id}/status", response_model=BatchStatusResponse)
-def batch_status(batch_id: str) -> BatchStatusResponse:
+def batch_status(batch_id: str, principal: Principal = Depends(caller)) -> BatchStatusResponse:
     with SessionLocal() as session:
         batch = session.get(BatchRecord, batch_id)
-        if batch is None:
+        if batch is None or not principal.may_see(batch.owner):
             raise HTTPException(status_code=404, detail=f"No batch found for id {batch_id}")
         records = session.scalars(
             select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id).order_by(BatchDocumentRecord.position)
@@ -267,13 +277,14 @@ def process_batch_document(document_id: int) -> None:
         record.attempts += 1
         record.started_at = record.started_at or _now()
         payload, filename = record.payload, record.filename
-        type_hint = session.get(BatchRecord, record.batch_id).type_hint
+        batch = session.get(BatchRecord, record.batch_id)
+        type_hint, owner = batch.type_hint, batch.owner
         attempt = record.attempts
         session.commit()
 
-    log.info("batch document %s (%s): attempt %d", document_id, filename, attempt)
+    log.info("batch document %s: attempt %d", document_id, attempt)
     try:
-        _run(document_id, payload, filename, type_hint)
+        _run(document_id, payload, filename, type_hint, owner)
     except IngestionError as exc:
         # Permanent: return normally so RQ does not retry it.
         _finish(document_id, "failed", error=f"{exc.reason_code}: {exc}")
@@ -289,7 +300,7 @@ def process_batch_document(document_id: int) -> None:
         raise
 
 
-def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str]) -> None:
+def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str], owner: Optional[str] = None) -> None:
     pages, metadata, text_layers = prepare_document(payload, filename, type_hint)
 
     with SessionLocal() as session:
@@ -297,7 +308,7 @@ def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[st
 
     # Ingestion is deterministic, so page i of a retry is page i of the first attempt.
     for i in range(len(done), len(pages)):
-        done.append(process_page(pages[i], i, type_hint, text_layers[i]).model_dump(mode="json"))
+        done.append(process_page(pages[i], i, type_hint, text_layers[i], owner=owner).model_dump(mode="json"))
         _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count, "pages": done})
 
     # Validate the assembled body against the response model the synchronous endpoint returns.

@@ -4,23 +4,23 @@ import app.modules.locate as locate_mod
 from app.modules.locate import locate
 
 WORDS = [
-    ("SHIPPER", (0.05, 0.10, 0.12, 0.12)), ("TRICON", (0.05, 0.13, 0.10, 0.15)), ("ENTERPRISES", (0.11, 0.13, 0.20, 0.15)),
+    ("SHIPPER", (0.05, 0.10, 0.12, 0.12)), ("ORBTEC", (0.05, 0.13, 0.10, 0.15)), ("ENTERPRISES", (0.11, 0.13, 0.20, 0.15)),
     ("PVT.", (0.21, 0.13, 0.24, 0.15)), ("LTD.,", (0.25, 0.13, 0.28, 0.15)), ("MUMBAI", (0.05, 0.16, 0.11, 0.18)),
-    ("176-06067736", (0.60, 0.05, 0.75, 0.07)),
+    ("176-06480751", (0.60, 0.05, 0.75, 0.07)),
 ]
 
 
 def test_a_value_on_one_line_is_boxed_as_one_line():
-    assert locate(WORDS, "176-06067736") == [[0.60, 0.05, 0.75, 0.07]]
+    assert locate(WORDS, "176-06480751") == [[0.60, 0.05, 0.75, 0.07]]
 
 
 def test_a_value_over_two_lines_gets_one_box_per_line():
-    boxes = locate(WORDS, "TRICON ENTERPRISES PVT. LTD., MUMBAI")
+    boxes = locate(WORDS, "ORBTEC ENTERPRISES PVT. LTD., MUMBAI")
     assert len(boxes) == 2 and boxes[0][0] == 0.05 and boxes[0][2] == 0.28 and boxes[1][1] == 0.16
 
 
 def test_a_slightly_misread_value_still_points_at_the_closest_words():
-    assert locate(WORDS, "176-0606773") == [[0.60, 0.05, 0.75, 0.07]]
+    assert locate(WORDS, "176-0648075") == [[0.60, 0.05, 0.75, 0.07]]
 
 
 def test_nothing_similar_on_the_page_is_no_box():
@@ -51,7 +51,7 @@ def test_the_route_returns_the_boxes_for_a_stored_result(client, monkeypatch):
     with SessionLocal() as session:
         row = ExtractionResultRecord(
             template_id="air_waybill", template_version=1, extracted_at=datetime.now(timezone.utc), overall_status="complete", page_image=b"x",
-            fields={"awb_number": {"value": "176-06067736", "source_text": "176-06067736", "confidence": 99.0, "needs_review": False, "approval_tier": "auto", "reasons": []}},
+            fields={"awb_number": {"value": "176-06480751", "source_text": "176-06480751", "confidence": 99.0, "needs_review": False, "approval_tier": "auto", "reasons": []}},
         )
         session.add(row)
         session.commit()

@@ -17,6 +17,11 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from api_auth import headers as api_headers  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 EVAL = ROOT / "data" / "eval_real"
 
@@ -28,12 +33,12 @@ def post_batch(api: str, files: list[Path]) -> str:
         body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{p.name}\"\r\n"
                  f"Content-Type: application/octet-stream\r\n\r\n").encode() + p.read_bytes() + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
-    req = urllib.request.Request(f"{api}/documents/batch", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    req = urllib.request.Request(f"{api}/documents/batch", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}", **api_headers()})
     return json.loads(urllib.request.urlopen(req, timeout=120).read())["batch_id"]
 
 
 def batch_status(api: str, batch_id: str) -> dict:
-    return json.loads(urllib.request.urlopen(f"{api}/documents/batch/{batch_id}/status", timeout=60).read())
+    return json.loads(urllib.request.urlopen(urllib.request.Request(f"{api}/documents/batch/{batch_id}/status", headers=api_headers()), timeout=60).read())
 
 
 def normalise(status: dict) -> dict:

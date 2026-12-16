@@ -32,15 +32,35 @@ export function errorLines(err) {
   return [String(err?.message ?? err)];
 }
 
-async function requestJson(url, options) {
-  const res = await fetch(url, options);
-  const body = await res.json().catch(() => null);
+// The session is an HttpOnly cookie the browser sends by itself. Changes also carry the session's CSRF token, which is only kept in memory.
+let csrfToken = '';
+export const SIGNED_OUT_EVENT = 'idp:signed-out';
 
+async function requestJson(url, options = {}) {
+  const unsafe = options.method && options.method !== 'GET';
+  const res = await fetch(url, unsafe && csrfToken ? { ...options, headers: { ...options.headers, 'X-CSRF-Token': csrfToken } } : options);
+  const body = res.status === 204 ? null : await res.json().catch(() => null);
+
+  if (res.status === 401 && !url.startsWith('/auth/')) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   if (!res.ok) {
     throw new ApiValidationError(res.status, body?.detail ?? body);
   }
   return body;
 }
+
+// --- sign-in -------------------------------------------------------------------------
+const remember = (me) => {
+  csrfToken = me.csrf_token;
+  return me;
+};
+export const getMe = () => requestJson('/auth/me').then(remember);
+export const signIn = (username, password) =>
+  requestJson('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }).then(remember);
+export const signOut = () => requestJson('/auth/logout', { method: 'POST' });
 
 // --- templates (Modules 3/4) ---------------------------------------------------------
 export function createTemplate(payload) {
@@ -60,6 +80,8 @@ export const getTemplateVersion = (templateId, version) =>
 export const listResults = (limit = 60) => requestJson(`/results?limit=${limit}`);
 export const getExtractionResult = (resultId) => requestJson(`/results/${resultId}`);
 export const resultImageUrl = (resultId) => `/results/${resultId}/image`;
+export const resultOriginalUrl = (resultId) => `/results/${resultId}/original`;
+export const getResultPage = (resultId) => requestJson(`/results/${resultId}/page`);
 export const locateResultField = (resultId, fieldId) => requestJson(`/results/${resultId}/locate?field_id=${encodeURIComponent(fieldId)}`);
 
 export function correctResultField(resultId, fieldId, value) {

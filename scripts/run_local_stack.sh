@@ -5,6 +5,8 @@
 #
 #   scripts/run_local_stack.sh start [workers=3]     scripts/run_local_stack.sh stop
 #
+# The API requires sign-in. Make the first account once, with the same DATABASE_URL as this stack:
+#   DATABASE_URL=postgresql+psycopg://idp:idp@localhost:5433/idp_pipeline ./.venv/Scripts/python.exe scripts/manage_access.py create-user NAME --role admin
 # Settings (see app/config.py): READER_PAGE_ENGINES picks and orders the page engines (the first is primary); READER_PAGE_HALVES=1 (the default) adds the upper
 # and lower half reads (+2 fields on DEV, ~2.5x the time per page).
 set -u

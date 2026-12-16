@@ -52,6 +52,7 @@ from scripts.proto_select import ZONE  # noqa: E402  (which part of the page eac
 from scripts.seed_templates import AIR_WAYBILL  # noqa: E402
 from scripts.synth_formats import VARIED, rough_scan, vary, vary_line  # noqa: E402
 
+BASE_STRINGS = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "synthetic_base_strings.json"
 TEMPLATE = AIR_WAYBILL
 FIELD_BOX = {f.id: f.bbox for f in TEMPLATE.fields}
 MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
@@ -63,8 +64,9 @@ AIRLINES = [
     ("098", "AIR INDIA", "AI"), ("020", "LUFTHANSA", "LH"),
 ]
 AIRPORTS = [
-    ("BANGALORE", "BLR"), ("MUMBAI", "BOM"), ("DELHI", "DEL"), ("CHENNAI", "MAA"), ("HYDERABAD", "HYD"),
-    ("DUBAI", "DXB"), ("DOHA", "DOH"), ("SINGAPORE", "SIN"), ("LONDON", "LHR"), ("FRANKFURT", "FRA"),
+    # City names as the bundled airport list spells them (app/reference/iata_airports.csv), so a generated page passes its own checks.
+    ("BENGALURU", "BLR"), ("MUMBAI", "BOM"), ("NEW DELHI", "DEL"), ("CHENNAI", "MAA"), ("HYDERABAD", "HYD"),
+    ("DUBAI", "DXB"), ("DOHA", "DOH"), ("SINGAPORE", "SIN"), ("LONDON", "LHR"), ("FRANKFURT AM MAIN", "FRA"),
     ("AMSTERDAM", "AMS"), ("ISTANBUL", "IST"), ("PARIS", "CDG"), ("NEW YORK", "JFK"), ("HONG KONG", "HKG"),
 ]
 GOODS = [
@@ -112,7 +114,7 @@ def make_values(rng: random.Random, fake: Faker, varied: bool = False) -> dict:
         "shipper_name": clean(fake.company()), "shipper_address": party_lines(3),
         "consignee_name": clean(fake.company()), "consignee_address": party_lines(4),
         "agent_name": clean(fake.company()),
-        "agent_iata_code": f"{rng.randrange(10, 99)}/{rng.randrange(1, 99):02d}/{rng.randrange(1000, 9999):04d}",
+        "agent_iata_code": f"{rng.randrange(10, 99)}/{rng.randrange(1, 10):02d}/{rng.randrange(1000, 9999):04d}",  # IATA: one digit in the middle, printed 0N
         "airport_of_departure": f"{o_city} ({o_code})", "airport_of_destination": d_city, "destination_code": d_code,
         "first_carrier_code": code, "flight_date": f"{code}{rng.randrange(1, 9999):04d}/{day:02d}{MONTHS[month]}",
         "currency": rng.choice(CURRENCIES), "charges_code": charges,
@@ -266,6 +268,15 @@ def _overlap(inner: tuple, outer: tuple) -> float:
     return (ix * iy) / area if area else 0.0
 
 
+def base_strings() -> dict:
+    """The text the real base PDF prints outside the template's boxes ("echo": original -> what replaces it) and what must not survive into a
+    synthetic copy ("must_not_appear"). It is real data, so it sits next to the base PDF in tests/fixtures, which is not in git."""
+    path = BASE_STRINGS
+    if not path.exists():
+        raise SystemExit(f"{path} is missing: without it the real document's values would be copied into the synthetic ones")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def plan_placements(spans: list[dict], page_size: tuple, values: dict) -> tuple[list[dict], dict[str, str]]:
     """Decide the new text for every original span. Returns (placements, ground-truth field values)."""
     w, h = page_size
@@ -292,10 +303,7 @@ def plan_placements(spans: list[dict], page_size: tuple, values: dict) -> tuple[
         truth[field.id] = " ".join(lines)
 
     # values the real form repeats outside any template box, matched by their ORIGINAL text
-    echo = {"176": values["_prefix"], "06067736": values["_serial8"], "BLR": values["_origin_code"],
-            "BANGALORE": values["_origin_city"], "11050": values["total_charge"], "65": values["gross_weight"],
-            "1": values["pieces_rcp"], "176-06067736": values["awb_number"], "TEAMGLOBAL LOGISTICS PVT LTD": values["agent_name"],
-            "DATE: 26.02.2025": f"DATE: {values['_date_dots']}", "CUSTOMS FORMALITIES COMPLETED AT BLR": f"CUSTOMS FORMALITIES COMPLETED AT {values['_origin_code']}"}
+    echo = {original: text.format_map(values) for original, text in base_strings()["echo"].items()}
     for s in free:
         key = s["text"].strip()
         if key in echo:

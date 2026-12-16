@@ -27,6 +27,8 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_session
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.template import TemplateRecord
 from app.modules.checks import evaluate_checks, suggest_checks
@@ -52,7 +54,7 @@ def _next_version(session: Session, doc_type: str) -> int:
     return (latest.version if latest else 0) + 1
 
 
-def create_template_version(session: Session, payload: TemplateIn) -> TemplateOut:
+def create_template_version(session: Session, payload: TemplateIn, actor: str = audit.SYSTEM) -> TemplateOut:
     """
     Validates and inserts a new template version. Concurrency safety: an
     advisory lock keyed on doc_type is held for the rest of this DB
@@ -85,14 +87,15 @@ def create_template_version(session: Session, payload: TemplateIn) -> TemplateOu
         created_at=created_at,
     )
     session.add(record)
+    audit.record(session, "admin.template_saved", actor, template_id=payload.template_id, version=next_version)
     session.commit()
 
     return TemplateOut(**config)
 
 
 @router.post("/templates", response_model=TemplateOut, status_code=201)
-def post_template(payload: TemplateIn, session: Session = Depends(get_session)) -> TemplateOut:
-    return create_template_version(session, payload)
+def post_template(payload: TemplateIn, session: Session = Depends(get_session), principal: Principal = Depends(caller)) -> TemplateOut:
+    return create_template_version(session, payload, actor=principal.owner)
 
 
 # --- Module 4: read/query access layer -------------------------------------
@@ -160,6 +163,8 @@ def set_template_archived(doc_type: str, archived: bool) -> int:
             if row.is_archived != archived:
                 row.is_archived = archived
                 changed += 1
+        if changed:
+            audit.record(session, "admin.template_archived" if archived else "admin.template_restored", audit.SYSTEM, template_id=doc_type, versions=changed)
         session.commit()
         return changed
 

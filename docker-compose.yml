@@ -23,10 +23,10 @@ services:
     image: postgres:17
     environment:
       POSTGRES_USER: idp
-      POSTGRES_PASSWORD: idp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-idp} # set your own in .env before the volume is first created
       POSTGRES_DB: idp_pipeline
     ports:
-      - "5433:5432" # host 5433 - leaves the native Windows Postgres's 5432 alone
+      - "${DB_BIND:-127.0.0.1}:5433:5432" # host 5433 - leaves the native Windows Postgres's 5432 alone; this machine only
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro # creates idp_pipeline_test for the tests service
@@ -39,7 +39,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6380:6379" # host 6380 - leaves a native Redis's 6379 alone
+      - "${DB_BIND:-127.0.0.1}:6380:6379" # host 6380 - leaves a native Redis's 6379 alone; this machine only (Redis has no password)
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -52,25 +52,27 @@ services:
       target: runtime
     image: idp-pipeline:runtime
     environment:
-      DATABASE_URL: postgresql+psycopg://idp:idp@postgres:5432/idp_pipeline
+      DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:-idp}@postgres:5432/idp_pipeline
       REDIS_URL: redis://redis:6379/0
       # Vision-model reader (optional): the URL of scripts/gpu/serve_reader.py on a GPU machine. Unset = Tesseract only.
       VLM_READER_URL: ${VLM_READER_URL:-}
       VLM_READER_TOKEN: ${VLM_READER_TOKEN:-}
       VLM_READER_PROFILE_DIR: /app/reader_profiles
+      # The session cookie needs HTTPS (or http://localhost). 0 only for a trial over plain HTTP.
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-1}
     volumes:
       - ./data/reader_profiles:/app/reader_profiles:ro # made from real documents, so never baked into an image (scripts/build_reader_profile.py)
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "127.0.0.1:${APP_PORT:-8000}:8000" # other machines come in through the frontend (and the HTTPS proxy)
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      # The image has no curl; python is always there. /docs is served once startup (and so the
+      # The image has no curl; python is always there. /health is served once startup (and so the
       # migration in the container's CMD) has finished.
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -82,7 +84,7 @@ services:
     image: idp-pipeline:runtime
     command: ["python", "-m", "app.worker"]
     environment:
-      DATABASE_URL: postgresql+psycopg://idp:idp@postgres:5432/idp_pipeline
+      DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:-idp}@postgres:5432/idp_pipeline
       REDIS_URL: redis://redis:6379/0
       # Vision-model reader (optional): the URL of scripts/gpu/serve_reader.py on a GPU machine. Unset = Tesseract only.
       VLM_READER_URL: ${VLM_READER_URL:-}
@@ -114,7 +116,7 @@ services:
       context: .
       target: test
     environment:
-      DATABASE_URL: postgresql+psycopg://idp:idp@postgres:5432/idp_pipeline_test
+      DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:-idp}@postgres:5432/idp_pipeline_test
       REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres:

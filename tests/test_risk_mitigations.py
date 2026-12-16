@@ -11,6 +11,7 @@ personal data and is not committed to the repository.
 
 from __future__ import annotations
 
+import json
 import io
 import sys
 from pathlib import Path
@@ -32,13 +33,12 @@ OTHER_DOCUMENT = PROJECT_ROOT / "frontend" / "public" / "sample-document.png"
 DOC_TYPE = "bits_goa_id_card"
 
 # Hand-verified ground truth for the real card.
-TRUTH = {
-    "id_number": "2024A7PS0476G",
-    "date_of_birth": "17-Oct-2006",
-}
+# What the real card says: real personal data, so it sits next to the photo in tests/fixtures (not in git).
+TRUTH_FILE = REAL_CARD.with_name("truth.json")
+TRUTH = json.loads(TRUTH_FILE.read_text(encoding="utf-8")) if TRUTH_FILE.exists() else {}
 
 needs_real_card = pytest.mark.skipif(
-    not REAL_CARD.exists(), reason="real card photo not present (personal data, not committed)"
+    not (REAL_CARD.exists() and TRUTH_FILE.exists()), reason="real card photo not present (personal data, not committed)"
 )
 
 
@@ -118,8 +118,8 @@ def test_type_hint_alone_never_authorizes_extraction():
     strict=False,
     reason=(
         "Measured on Windows (Tesseract 5.5.0.20241111). The Debian build of the same 5.5.0 with a byte-identical "
-        "eng.traineddata reads the SAME pixels of the half-resolution id_number crop as '2024A7 PS0476G' at confidence 40 "
-        "where Windows reads '2024A7PS0476G' at 52, so this exact-match claim does not hold in the Docker image. "
+        "eng.traineddata reads the SAME pixels of the half-resolution id_number crop as '2000A1 PS1234G' at confidence 40 "
+        "where Windows reads '2000A1PS1234G' at 52, so this exact-match claim does not hold in the Docker image. "
         "Module 7 rejects the Debian read (see the next test), so it is a review, not a wrong value. Non-strict: "
         "it reports XPASS if a Tesseract build ever agrees again."
     ),
@@ -206,7 +206,7 @@ def test_reframing_is_absorbed_by_document_detection():
 
 def test_shape_only_date_regex_would_ship_a_misread_month():
     """Regression guard for a real false accept. OCR read the card's
-    "17-Oct-2006" as "17-Oci-2006"; the original shape-only pattern
+    "01-Jan-2000" as "01-Jac-2000"; the original shape-only pattern
     (^\\d{2}-[A-Z][a-z]{2}-\\d{4}$) matched it, so a wrong value shipped as
     trusted output - the failure mode the reference doc calls more dangerous
     than an honest refusal. The month must be enumerated, not shape-checked."""
@@ -215,9 +215,9 @@ def test_shape_only_date_regex_would_ship_a_misread_month():
 
     import re
 
-    assert re.fullmatch(field.validation_regex, "17-Oct-2006")
-    assert re.fullmatch(field.validation_regex, "17-Oci-2006") is None
-    assert re.fullmatch(field.validation_regex, "17-Xyz-2006") is None
+    assert re.fullmatch(field.validation_regex, "01-Jan-2000")
+    assert re.fullmatch(field.validation_regex, "01-Jac-2000") is None
+    assert re.fullmatch(field.validation_regex, "01-Xyz-2000") is None
 
 
 def test_ocr_misread_is_flagged_not_shipped(monkeypatch):

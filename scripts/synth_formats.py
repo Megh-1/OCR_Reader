@@ -2,7 +2,7 @@
 The variety real waybills print and the first synthetic rounds did not, so the model does not learn one format as a habit.
 
 Measured on the real pages: every fake Bangkok page said SUVARNABHUMI INTERNATIONAL AIRPORT, 35-3 NNNN and dd/mm/yyyy and never left a
-charge blank, and the model then "read" INT'L as INTERNATIONAL, 35-3-0611 as 35-3 0611 and copied a neighbour into a blank charge. The
+charge blank, and the model then "read" INT'L as INTERNATIONAL, 99-9-1234 as 99-9 1234 and copied a neighbour into a blank charge. The
 formats here are the ones the real TRAIN pages' labels show (data/real_awb/split.json); held-out documents are not a source. Only the
 format changes: an amount keeps its value, so weight x rate and the charges sum still hold.
 """

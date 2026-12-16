@@ -65,7 +65,7 @@ def test_numbers_refuse_a_decimal_comma_and_words(value):
     assert not re.fullmatch(wf.NUMBER, value)
 
 
-@pytest.mark.parametrize("raw,expected", [("176-0669 1322", "176-0669 1322"), ("205 - 6129 0526", "205 - 6129 0526"), ("junk 176-06067736 x", "176-06067736")])
+@pytest.mark.parametrize("raw,expected", [("176-2757 2790", "176-2757 2790"), ("205 - 6129 0526", "205 - 6129 0526"), ("junk 176-06480751 x", "176-06480751")])
 def test_an_awb_number_is_found_in_a_box_that_holds_other_text(raw, expected):
     assert search(wf.AWB_FROM_BOX, raw) == expected
 
@@ -75,7 +75,7 @@ def test_the_first_number_drops_a_printed_prefix_or_unit(raw, expected):
     assert search(wf.FIRST_NUMBER, raw) == expected
 
 
-@pytest.mark.parametrize("value", ["EK375/30", "AF195/30JAN", "G9817/30", "NH184 /31", "OV-235/26"])
+@pytest.mark.parametrize("value", ["EK375/30", "AF999/30JAN", "G9817/30", "NH184 /31", "OV-235/26"])
 def test_flight_numbers(value):
     assert re.fullmatch(wf.FLIGHT, value)
 
@@ -98,7 +98,7 @@ def test_dates_as_these_forms_print_them(value):
     assert re.fullmatch(wf.DATE, value)
 
 
-@pytest.mark.parametrize("value", ["99/99/2025", "28/13/2025", "00-00-2025", "32/01/2025", "29-JANX-2025x", "January 32, 2025", "17-Oci-2006"])
+@pytest.mark.parametrize("value", ["99/99/2025", "28/13/2025", "00-00-2025", "32/01/2025", "29-JANX-2025x", "January 32, 2025", "01-Jac-2000"])
 def test_dates_refuse_what_the_calendar_does_not_have(value):
     assert not re.fullmatch(wf.DATE, value)
 
@@ -112,7 +112,7 @@ GOODS = "GARMENTS,HANGERS, ACCESSORIES, AND SCARF H.S.CODE : 61099020 DIMS(CMS) 
 def test_the_description_is_what_comes_before_the_first_marker():
     assert search(wf.DESCRIPTION, GOODS) == "GARMENTS,HANGERS, ACCESSORIES, AND SCARF"
     assert search(wf.DESCRIPTION, '"PERSONAL EFFECTS" H.S. CODE 6309.00 H.S. CODE 6405.90') == '"PERSONAL EFFECTS"'
-    assert search(wf.DESCRIPTION, "FROZEN CRAB INVOICE NO. TF094/2025 DATE: 29-JANUARY-2025") == "FROZEN CRAB"
+    assert search(wf.DESCRIPTION, "FROZEN CRAB INVOICE NO. QQ099/2025 DATE: 29-JANUARY-2025") == "FROZEN CRAB"
 
 
 @pytest.mark.parametrize("text,code", [
@@ -135,11 +135,11 @@ def test_an_hs_code_that_does_not_end_cleanly_is_not_taken_in_part(text):
 
 
 @pytest.mark.parametrize("text,number", [
-    ("INV: EX/KA/0057/24-25 HS CODE 84159000", "EX/KA/0057/24-25"),
-    ("INVOICE NO. SAM 250007 DATE: 23-JAN-2025", "SAM 250007"),
-    ("Inv.No.:T/PR/364/2024-25 DT: 21.02.2025", "T/PR/364/2024-25"),
-    ("INVOICE NO : RT-250127S DATE: JANUARY 27, 2025", "RT-250127S"),
-    ("INV NO: AHE/MF/036/24-25 INV DATE: 25.02.2025", "AHE/MF/036/24-25"),
+    ("INV: EX/ZZ/0099/24-25 HS CODE 84159000", "EX/ZZ/0099/24-25"),
+    ("INVOICE NO. ZZM 990009 DATE: 23-JAN-2025", "ZZM 990009"),
+    ("Inv.No.:T/QQ/999/2024-25 DT: 21.02.2025", "T/QQ/999/2024-25"),
+    ("INVOICE NO : ZZ-990101S DATE: JANUARY 27, 2025", "ZZ-990101S"),
+    ("INV NO: ABC/ZZ/099/24-25 INV DATE: 25.02.2025", "ABC/ZZ/099/24-25"),
 ])
 def test_an_invoice_number_is_taken_up_to_the_next_printed_marker(text, number):
     assert search(wf.INVOICE, text) == number
@@ -165,11 +165,11 @@ def derived(text, **kw):
 
 
 def test_a_goods_cell_yields_the_description_the_code_and_the_invoice():
-    out, fields = derived("PARTS OF AC INV: EX/KA/0057/24-25 HS CODE: 84159000 DIMS 122x85")
+    out, fields = derived("PARTS OF AC INV: EX/ZZ/0099/24-25 HS CODE: 84159000 DIMS 122x85")
 
     assert out["nature_of_goods"].raw_text == "PARTS OF AC"
     assert out["hs_code"].raw_text == "84159000"
-    assert out["invoice_reference"].raw_text == "EX/KA/0057/24-25"
+    assert out["invoice_reference"].raw_text == "EX/ZZ/0099/24-25"
     assert validate_field(fields["hs_code"], out["hs_code"]).accepted
 
 

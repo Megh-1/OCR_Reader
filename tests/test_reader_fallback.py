@@ -11,10 +11,12 @@ def _unavailable(*args, **kwargs):
     raise ReaderUnavailable("the service is down")
 
 
-def test_a_validated_confident_read_is_auto_when_nothing_was_expected_of_the_vision_reader(client, unique_doc_type, ocr):
+def test_a_validated_confident_read_by_one_reader_is_a_spot_check_naming_what_is_missing(client, unique_doc_type, ocr):
     save_template(client, unique_doc_type, name_field(r"^[A-Za-z ]+$"))
     page = process(client, unique_doc_type, 97)
-    assert page["reader"] == "ocr" and page["result"]["fields"]["name"]["approval_tier"] == "auto"
+    field = page["result"]["fields"]["name"]
+    assert page["reader"] == "ocr" and field["approval_tier"] == "spot_check"
+    assert "single_reader" in field["reasons"] and field["grounded"] is None and field["field_associated"] is None
 
 
 def test_the_same_read_is_capped_at_spot_check_when_the_vision_reader_could_not_be_used(client, unique_doc_type, ocr, monkeypatch):

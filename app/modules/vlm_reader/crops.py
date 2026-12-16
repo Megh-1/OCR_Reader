@@ -10,7 +10,7 @@ cell (nearest rules, from the profile) plus a little slop, moved by page alignme
                 the shift kept, only when it holds at least REGISTER_MIN_GAIN times the typed ink of no shift. Ungated, it made real
                 pages worse (share of values fully inside the tight window 72 -> 55% on Bangkok, 81 -> 65% on Mumbai).
   snap          each edge moves to take in, or let go of, a block of text it would cut (a value clipped by the window was a measured
-                failure: 1432.0 for 1432.00, 176-060 for 176-06691322).
+                failure: 1432.0 for 1432.00, 176-060 for 176-27572790).
 
 Moved here from scripts/make_crops.py, which now imports it, so the windows that were measured are the windows that ship.
 """

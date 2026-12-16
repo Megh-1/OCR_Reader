@@ -16,6 +16,7 @@ from app.models.review_queue import ReviewQueueRecord
 from app.modules import review_queue
 from app.modules.review_groups import BulkRefusedError, bulk_accept
 from app.utils.stats import clean_checks_needed, clopper_pearson_upper
+from tests.review_fixtures import with_evidence
 
 
 def _result(template_id, fields):
@@ -23,6 +24,7 @@ def _result(template_id, fields):
         row = ExtractionResultRecord(
             template_id=template_id, template_version=1, extracted_at=datetime.now(timezone.utc), overall_status="complete",
             fields={k: {"value": v, "confidence": 80.0, "needs_review": False, "approval_tier": "spot_check", "reasons": []} for k, v in fields.items()},
+            **with_evidence(fields),
         )
         session.add(row)
         session.commit()
@@ -202,3 +204,15 @@ def test_whitespace_alone_is_not_a_correction(client, template_id):
     review_queue.resolve_field_review(i, "x y")
     _, row = _evidence(client, template_id)
     assert row["changed"] == 0
+
+
+def test_a_value_not_tied_to_its_field_is_never_bulk_accepted(template_id):
+    unconfirmed = _spot(_result(template_id, {"cur": "USD"}), "cur", "USD", why="unconfirmed")
+    with pytest.raises(BulkRefusedError):
+        bulk_accept([unconfirmed])
+    assert _status(unconfirmed)[0] == "pending"
+
+
+def test_a_value_only_waiting_for_a_second_reader_may_be_bulk_accepted(template_id):
+    ids = [_spot(_result(template_id, {"cur": "USD"}), "cur", "USD", why="needs_second_reader") for _ in range(3)]
+    assert len(bulk_accept(ids, rng=random.Random(1))["accepted"]) == 2

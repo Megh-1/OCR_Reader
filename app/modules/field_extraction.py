@@ -207,8 +207,8 @@ def extract_field(image: Image.Image, field: TemplateField) -> FieldExtractionRe
     what this did originally - assumes one segmentation suits every field of a
     given type. Measured on a real air waybill it does not, and the mode that
     wins varies field by field with no property of the field predicting it:
-    the consignee reads exactly at PSM 6 but becomes "VTS CLIMA LLG" at 7,
-    while the flight number reads exactly at 4 and becomes "EKO565/27FEB" at
+    the consignee reads exactly at PSM 6 but becomes "ZQX FRIGO LLG" at 7,
+    while the flight number reads exactly at 4 and becomes "EKO999/27FEB" at
     6. Since Tesseract reports its own confidence, the mode can be chosen per
     field from evidence instead of guessed in advance from the schema.
 

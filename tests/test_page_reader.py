@@ -69,6 +69,23 @@ def test_a_reply_in_a_code_fence_or_with_plain_string_cells_still_parses():
     assert _read(_reply(fenced)).fields["carrier"].value == "SOME AIRLINE"
 
 
+
+def test_a_reply_with_unescaped_printed_quotes_keeps_every_field_and_every_character():
+    # GLM-OCR's reply on a page whose accounting box prints quotation marks (DEV document 11 failed in every run).
+    reply = '{\n  "carrier": "SOME AIR",\n  "accounting_information": ""SAMPLE NOTE" ABC",\n  "pieces_rcp": "2"\n}'
+    r = _read(_reply(reply))
+    assert r.ok and r.attempts == 1
+    assert r.fields["accounting_information"].value == '"SAMPLE NOTE" ABC'
+    assert r.fields["carrier"].value == "SOME AIR" and r.fields["pieces_rcp"].value == "2"
+
+
+def test_the_line_fallback_refuses_a_reply_it_cannot_read_line_by_line():
+    for reply in ('{\n  "carrier": "A "B" C", "awb_number": "1"\n}',     # two entries on one line
+                  '{\n  "carrier": "A "B" C",\n  some prose\n}',        # a line that is not an entry
+                  '{\n  "carrier": "A "B"",\n  "carrier": "X"\n}'):     # a repeated key
+        r = _read(_reply(reply))
+        assert not r.ok and r.reason == "reader_failed"
+
 def test_invalid_json_is_retried_once_then_every_field_is_blank_with_reader_failed():
     h = _reply("I cannot read this page")
     r = _read(h)

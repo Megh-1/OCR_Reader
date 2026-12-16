@@ -64,6 +64,7 @@ def test_an_extension_must_continue_the_target_word_for_word():
 @pytest.fixture()
 def combine(monkeypatch):
     monkeypatch.setattr(config, "TEMPLATE_COMBINE", True)
+    monkeypatch.setattr(config, "TEMPLATE_BOX_ASSOCIATION", True)
 
 
 def _tiers(primary, words, scan, others=None, layout_words=None):
@@ -71,6 +72,45 @@ def _tiers(primary, words, scan, others=None, layout_words=None):
     layout_words = layout_words if layout_words is not None else words
     return tier_fields(AIR_WAYBILL, {fid: (v, v) for fid, v in primary.items()}, "p1", others, PageText(layer="", ocr=page_string(words)),
                        PageLayout(layout_words, AIR_WAYBILL.fields), scan=scan, template_reader="crop")
+
+
+def test_a_value_equal_to_its_template_box_is_associated_when_its_heading_is_missing(combine):
+    words = form(headings={"gross": None})
+    t = _tiers({"gross_weight": "250.0"}, words, _scan(words))["gross_weight"]
+    assert t.field_associated and t.association.source == "template_box" and t.tier == "auto", t.reasons
+
+
+def test_without_the_switch_the_missing_heading_still_holds_it(monkeypatch):
+    monkeypatch.setattr(config, "TEMPLATE_COMBINE", True)
+    words = form(headings={"gross": None})
+    t = _tiers({"gross_weight": "250.0"}, words, _scan(words))["gross_weight"]
+    assert t.tier == "spot_check" and "field_label_not_found" in t.reasons
+
+
+@pytest.mark.parametrize("variant", ["no_alignment", "registration_shift", "contested"])
+def test_the_template_box_does_not_count_unless_every_condition_holds(combine, variant):
+    words = form(headings={"gross": None})
+    if variant == "no_alignment":
+        scan = _scan(words, aligned=False)
+    elif variant == "registration_shift":
+        scan = _scan(words, registered=frozenset({"gross_weight"}))
+    else:  # a second box over the same word: it goes to neither
+        boxes = dict(BOXES, chargeable_weight=(0.21, 0.46, 0.33, 0.49))
+        scan = _scan(words, boxes=boxes)
+    t = _tiers({"gross_weight": "250.0"}, words, scan)["gross_weight"]
+    assert t.tier != "auto" and (t.association is None or t.association.source == "label")
+
+
+def test_the_template_box_never_overrules_a_value_under_another_heading(combine):
+    words = form()  # both headings readable
+    t = _tiers({"gross_weight": "300.0"}, words, _scan(words), others={"p2": {"gross_weight": "300.0"}, "crop": {"gross_weight": "300.0"}})["gross_weight"]
+    assert t.tier != "auto" and "value_in_another_field" in t.reasons
+
+
+def test_one_ai_reader_alone_is_never_auto(combine):
+    words = form(headings={"gross": None})
+    t = _tiers({"gross_weight": "250.0"}, words, _scan(words), others={"crop": {}})["gross_weight"]
+    assert t.tier != "auto"
 
 
 def test_a_text_layer_that_disagrees_with_the_engines_is_kept_and_sent_to_review(combine):
@@ -84,3 +124,12 @@ def test_an_ocr_page_does_not_overrule_the_engines(combine):
     scan = _scan(words, source_layer=False)
     t = _tiers({"gross_weight": "256.0"}, words, scan, others={"p2": {"gross_weight": "256.0"}, "crop": {"gross_weight": "250.0"}})["gross_weight"]
     assert t.value == "256.0" and "template_text_disagrees" not in t.reasons
+
+
+def test_the_extended_box_text_becomes_the_template_readers_value(combine):
+    words = [w for w in _gapped() if not w[0].startswith("Shipper")] + []
+    words = [w for w in words if w[0] not in ("Name", "and", "Address")]
+    scan = _scan(words)
+    t = _tiers({"shipper_name": "ACME TEST EXPORTS"}, words, scan, others={"crop": {"shipper_name": scan.text("shipper_name")}, "p2": {"shipper_name": "ACME TEST EXPORTS"}})["shipper_name"]
+    assert "crop" in t.engines and "ai_extended" in t.template_box["flags"]
+    assert t.association.source == "template_box"

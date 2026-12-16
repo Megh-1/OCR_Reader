@@ -358,3 +358,74 @@ grow -> grow + TEMPLATE_COMBINE:
 | **all** | 68 / 0 | 68 / 0 | 18 / 0 | 18 / 0 |
 
 right: grow digital 119, scan 109; grow_combine digital 125, scan 109
+
+## Stage 5: the template box as field association (`TEMPLATE_BOX_ASSOCIATION`)
+
+A field's value now counts as associated with the field through its template box ("template_box") when all of these hold: the template's
+anchors passed (type identification confirmed it), the alignment returned a fit, the field is not contested, its box text equals the value
+(Stage 4's comparison, extension included) and it was not read through a text-layer registration shift. It replaces a label association
+only where that failed because the heading was not found or the value was not under it; a label finding that the value sits under another
+field's heading, or in an ambiguous place, is never overruled. Auto still needs everything else unchanged (`app/modules/eligibility.py`):
+a value, two independent readers agreeing (the template reader and a page engine count as two; one engine alone never), grounded,
+associated (label or template box), the validator rules of its risk level, no failed rule. A page read by one reader is still never auto.
+The source ("label" | "template_box") is stored on the field's association and in the approval audit event.
+
+| dev replay | right | auto | wrong at auto |
+|---|---|---|---|
+| Stage 0 baseline | 228 | 85 | 0 |
+| grow + TEMPLATE_COMBINE (Stage 4) | 234 | 86 | 0 |
+| grow + TEMPLATE_COMBINE + TEMPLATE_BOX_ASSOCIATION | 234 | **103** | **0** |
+| grow_digital + TEMPLATE_COMBINE + TEMPLATE_BOX_ASSOCIATION | 234 | 101 | 0 |
+| TEMPLATE_BOX_ASSOCIATION alone (needs TEMPLATE_COMBINE) | 228 | 86 | 0 |
+
+Gate: wrong at auto stays 0. demo_50 is not measured: it has no saved page-engine reads (Stage 0).
+
+Stage 4 -> Stage 5, per field where something changed (digital: 4 documents, scan: 4):
+
+| field | digital auto / wrong, grow_combine | grow_combine_assoc | scan auto / wrong, grow_combine | grow_combine_assoc |
+|---|---|---|---|---|
+| awb_number | 0 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| carrier | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| airport_of_destination | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| destination_code | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| flight_date | 2 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| declared_value_carriage | 2 / 0 | 3 / 0 | 0 / 0 | 0 / 0 |
+| declared_value_customs | 3 / 0 | 4 / 0 | 0 / 0 | 0 / 0 |
+| chargeable_weight | 3 / 0 | 4 / 0 | 3 / 0 | 3 / 0 |
+| rate_charge | 3 / 0 | 4 / 0 | 2 / 0 | 2 / 0 |
+| total_charge | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| prepaid_weight_charge | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| total_other_charges_agent | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| total_other_charges_carrier | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| executed_date | 2 / 0 | 2 / 0 | 0 / 0 | 2 / 0 |
+| **all** | 68 / 0 | 83 / 0 | 18 / 0 | 20 / 0 |
+
+right: grow_combine digital 125, scan 109; grow_combine_assoc digital 125, scan 109
+
+Stage 0 -> Stage 5 (grow + both switches), per field where something changed:
+
+| field | digital auto / wrong, crop | grow_combine_assoc | scan auto / wrong, crop | grow_combine_assoc |
+|---|---|---|---|---|
+| awb_number | 0 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| carrier | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| shipper_address | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| consignee_name | 4 / 0 | 4 / 0 | 1 / 0 | 0 / 0 |
+| consignee_address | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| agent_name | 2 / 0 | 2 / 0 | 2 / 0 | 3 / 0 |
+| airport_of_destination | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| destination_code | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| flight_date | 2 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| declared_value_carriage | 2 / 0 | 3 / 0 | 0 / 0 | 0 / 0 |
+| declared_value_customs | 3 / 0 | 4 / 0 | 0 / 0 | 0 / 0 |
+| accounting_information | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| rate_class | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| chargeable_weight | 3 / 0 | 4 / 0 | 3 / 0 | 3 / 0 |
+| rate_charge | 3 / 0 | 4 / 0 | 2 / 0 | 2 / 0 |
+| total_charge | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| prepaid_weight_charge | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| total_other_charges_agent | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| total_other_charges_carrier | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| executed_date | 2 / 0 | 2 / 0 | 0 / 0 | 2 / 0 |
+| **all** | 67 / 0 | 83 / 0 | 18 / 0 | 20 / 0 |
+
+right: crop digital 119, scan 109; grow_combine_assoc digital 125, scan 109

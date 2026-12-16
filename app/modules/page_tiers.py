@@ -50,6 +50,11 @@ class TieredField:
         return None if self.association is None else self.association.confirmed
 
 
+# A label association that failed only because the heading was not found, or the value was not under it, may be replaced by a template box
+# association. One that found the value under another field's heading, or in an ambiguous place, is never overruled.
+TEMPLATE_BOX_MAY_REPLACE = frozenset({"label_not_found", "value_not_under_label", "no_page_words"})
+
+
 def tier_fields(
     template, primary: Mapping[str, tuple[str, str]], primary_engine: str, others: Mapping[str, Mapping[str, str]], page: PageText,
     layout: Optional[PageLayout] = None, boxes: Optional[Mapping[str, list]] = None, scan=None, template_reader: Optional[str] = None,
@@ -57,7 +62,8 @@ def tier_fields(
     """`primary`: {field id: (value, source_text)}; `others`: {engine name: {field id: value}} for the second readers (page engines and/or a
     crop engine). `template` is anything with .fields and .checks (a TemplateOut or the seed's TemplateIn). `layout` is the page's words with
     their headings (without it nothing can be auto); `boxes` the matched template's field boxes on the same image. `scan` is the matched
-    template's box_assign.TemplateScan of the page and `template_reader` the name its read has in `others` (TEMPLATE_COMBINE, config.py)."""
+    template's box_assign.TemplateScan of the page and `template_reader` the name its read has in `others` (TEMPLATE_COMBINE and
+    TEMPLATE_BOX_ASSOCIATION, config.py)."""
     extractions = {
         f.id: FieldExtractionResult(field_id=f.id, raw_text=primary.get(f.id, ("", ""))[0], word_confidences=[], aggregate_confidence=100.0, psm_used=0, source="page")
         for f in template.fields
@@ -113,6 +119,10 @@ def tier_fields(
         else:
             agreed = None
         association = layout.associate(f.id, value, (boxes or {}).get(f.id)) if layout is not None and value.strip() else None
+        if (config.TEMPLATE_BOX_ASSOCIATION and in_box and scan.anchors_passed and scan.aligned and f.id not in scan.registered
+                and (association is None or (not association.confirmed and association.reason in TEMPLATE_BOX_MAY_REPLACE))):
+            association = Association("confirmed", None, label="template box", label_box=list(region.drawn_box),
+                                      value_boxes=[list(b) for b in region.word_boxes], source="template_box")
         rules = list(rule_findings.get(f.id, []))
         reasons = eligibility.blockers(
             value=value, rule_findings=rules, agreed=agreed, second_reader=bool(others), grounded=grounded, association=association,

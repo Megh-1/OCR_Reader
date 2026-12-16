@@ -117,7 +117,8 @@ def _audit_extraction(session, record: ExtractionResultRecord, compiled_result: 
     for field_id, f in compiled_result.fields.items():
         if f.approval_tier == "auto":
             auto[field_id] = {"basis": f.auto_basis or "rules", "engines": f.engines, "grounded": f.grounded,
-                              "field_associated": f.field_associated, "agreed": f.agreed}
+                              "field_associated": f.field_associated, "agreed": f.agreed,
+                              "association_source": (f.association or {}).get("source") if f.field_associated else None}
         else:
             held[field_id] = {"tier": f.approval_tier, "reasons": f.reasons}
     audit.record(

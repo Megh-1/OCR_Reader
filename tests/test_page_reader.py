@@ -86,6 +86,49 @@ def test_the_line_fallback_refuses_a_reply_it_cannot_read_line_by_line():
         r = _read(_reply(reply))
         assert not r.ok and r.reason == "reader_failed"
 
+
+_IDS = ["carrier", "pieces_rcp"]
+
+
+def _values(body: str):
+    out = pr.parse_reply(body, _IDS)
+    return None if out is None else {k: v.value for k, v in out.items()}
+
+
+def test_the_line_fallback_keeps_printed_quotes_exactly_as_read():
+    assert _values('{\n "carrier": "A "B" C",\n "pieces_rcp": "2"\n}') == {"carrier": 'A "B" C', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": ""X"",\n "pieces_rcp": "2"\n}') == {"carrier": '"X"', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A "B", C",\n "pieces_rcp": "2"\n}') == {"carrier": 'A "B", C', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A \\"B\\" "C"",\n "pieces_rcp": "2"\n}') == {"carrier": 'A "B" "C"', "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A "B"",\n "pieces_rcp": 2\n}') == {"carrier": 'A "B"', "pieces_rcp": "2"}
+    assert _values('```json\n{\n "carrier": "A "B"",\n "pieces_rcp": "2"\n}\n```') == {"carrier": 'A "B"', "pieces_rcp": "2"}
+
+
+def test_the_line_fallback_accepts_a_trailing_comma_without_changing_any_value():
+    assert _values('{\n "carrier": "A",\n "pieces_rcp": "2",\n}') == {"carrier": "A", "pieces_rcp": "2"}
+    assert _values('{\n "carrier": "A "B"",\n "pieces_rcp": "2",\n}') == {"carrier": 'A "B"', "pieces_rcp": "2"}
+
+
+def test_the_line_fallback_keeps_valid_backslash_escapes_and_refuses_doubtful_ones():
+    assert _values('{\n "carrier": "A\\\\B "C"",\n "pieces_rcp": "2"\n}') == {"carrier": 'A\\B "C"', "pieces_rcp": "2"}
+    for body in ('{\n "carrier": "A\\B "C"",\n "pieces_rcp": "2"\n}',      # not a JSON escape
+                 '{\n "carrier": "ABC\\",\n "pieces_rcp": "2"\n}',         # the closing quote is escaped
+                 '{\n "carrier": "A\\\\"B",\n "pieces_rcp": "2"\n}'):      # an escaped backslash, then a bare quote
+        assert _values(body) is None
+
+
+def test_the_line_fallback_refuses_malformed_and_truncated_replies():
+    for body in ('{\n "carrier": "A "B"",\n "carrier": "X"\n}',               # a repeated key
+                 '{\n "carrier" "A "B"",\n "pieces_rcp": "2"\n}',             # no colon
+                 '{\n "carrier": "A "B,\n "pieces_rcp": "2"\n}',              # an unterminated value
+                 '{"carrier": "A "B"", "pieces_rcp": "2"}',                   # not one field per line
+                 '{\n "carrier": "A "B"\n C",\n "pieces_rcp": "2"\n}',        # a value broken over two lines
+                 '{\n "carrier": {"value": "A "B"", "source_text": "x"},\n "pieces_rcp": "2"\n}',  # a nested cell
+                 '{\n "carrier": "A "B"",\n "pieces_rcp": "2',               # truncated: no closing brace
+                 '{\n "carrier": {\n  "value": "A "B"",\n  "source_text": "x"\n }'):  # truncated after an inner brace
+        assert _values(body) is None
+
+
 def test_invalid_json_is_retried_once_then_every_field_is_blank_with_reader_failed():
     h = _reply("I cannot read this page")
     r = _read(h)

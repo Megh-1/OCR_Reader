@@ -137,3 +137,68 @@ def test_a_declared_value_and_an_hs_code_are_approved_only_when_valid():
     assert t["declared_value_carriage"].tier == "auto" and t["hs_code"].tier == "auto"
     words_bad = form() + line("HS-CODE:", 0.76, 0.520) + line("6109", 0.76, 0.536)
     assert _tiers({"hs_code": "6109"}, words_bad)["hs_code"].tier == "review"
+
+
+# ------------------------------------------------------------------------------------------------ comparing two readers by kind
+
+SAME = [
+    ("text", '"ACCOUNT TEST NOTE"', "ACCOUNT TEST NOTE"),           # punctuation
+    ("text", "Account  Test  Note", "ACCOUNT TEST NOTE"),             # case and spaces
+    ("date", "March 14,2025", "March 14, 2025"),
+    ("date", "14 MAR 2025", "14/03/2025"),
+    ("date", "14-Mar-25", "2025-03-14"),
+    ("amount", "7.500", "7.500 KG"),                             # a unit
+    ("amount", "2,345.00", "02345"),                             # thousands separator, leading zero, trailing decimal zeros
+    ("amount", "N.V.D.", "NVD"),
+    ("airport", "DUBAI, UAE", "dubai uae"),
+]
+DIFFERENT = [
+    ("amount", "125", "128"),                                    # one character: a different value
+    ("amount", "NVD", "NCV"),
+    ("amount", "7.500", "7.501"),
+    ("text", "CORP", "CORPORATION"),                             # an abbreviation is not formatting
+    ("text", "ACCOUNT TEST NOTE EAP", "�ACCOUNT TEST NOTE� EAP"),  # an unreadable character could be anything
+    ("text", "176-0648", "176-06480751"),                     # a truncated number (synthetic AWB)
+    ("date", "03/04/2025", "04/03/2025"),                        # day and month could be swapped: only the same digits agree
+    ("date", "14 MAR 2025", "15 MAR 2025"),
+    ("airport", "DXB", "DWC"),
+]
+
+
+@pytest.mark.parametrize("kind, a, b", SAME)
+def test_a_formatting_difference_is_the_same_value(kind, a, b):
+    assert validators.same_after_normalising(kind, a, b)
+
+
+@pytest.mark.parametrize("kind, a, b", DIFFERENT)
+def test_a_real_difference_stays_a_difference(kind, a, b):
+    assert not validators.same_after_normalising(kind, a, b)
+
+
+def test_the_comparison_kind_follows_the_validator_type():
+    assert validators.comparison_kind("date") == "date" and validators.comparison_kind("amount_or_nvd") == "amount"
+    assert validators.comparison_kind("iata_airport") == "airport" and validators.comparison_kind(None, numeric=True) == "amount"
+    assert validators.comparison_kind(None) == "text" and validators.comparison_kind("hs_code") == "text"
+
+
+def _two_readers(field_id: str, primary: str, second: str, words):
+    return tier_fields(
+        AIR_WAYBILL, {field_id: (primary, primary)}, "p1", {"p2": {field_id: second}},
+        PageText(layer="", ocr=page_string(words)), PageLayout(words, AIR_WAYBILL.fields),
+    )[field_id]
+
+
+def test_readers_differing_only_in_a_unit_agree_and_the_printed_value_is_kept():
+    t = _two_readers("gross_weight", "250.0", "250.0 KG", form())
+    assert t.agreed is True and t.tier == "auto" and t.value == "250.0"
+
+
+def test_readers_one_digit_apart_still_disagree():
+    t = _two_readers("gross_weight", "250.0", "258.0", form())
+    assert t.agreed is False and t.tier == "review" and t.reasons == ["readers_disagree"]
+
+
+def test_free_text_differing_only_in_quotes_agrees_and_keeps_the_quotes():
+    words = form() + line("Accounting Information", 0.40, 0.250) + line('"ACCOUNT TEST NOTE"', 0.40, 0.266)
+    t = _two_readers("accounting_information", '"ACCOUNT TEST NOTE"', "ACCOUNT TEST NOTE", words)
+    assert t.agreed is True and t.value == '"ACCOUNT TEST NOTE"'

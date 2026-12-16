@@ -95,3 +95,82 @@ def passes(name: str, value: str) -> bool:
 
 def finding(name: str) -> str:
     return VALIDATORS[name][1]
+
+
+# ------------------------------------------------------------------------------------------------ comparing two readers
+
+# Whether two readers gave the same value is decided on a normalised form, by the kind of value. Normalisation is for this comparison
+# only: the value kept is the one printed. Nothing here is fuzzy: a different digit, letter or word is a different value.
+#
+#   date     the calendar date (14 MAR 2025 = 14/03/2025 = 2025-03-14). A numeric date whose day and month could be swapped
+#            compares on its digits only, so 03/04/2025 and 04/03/2025 stay different.
+#   amount   the number, without thousands separators, leading zeros, trailing decimal zeros or a weight unit after it
+#            (5.000 KG = 5 = 5.0); NVD, NCV, NVC with or without dots compare as themselves.
+#   airport  upper case, punctuation and spaces dropped (as airports.normalise).
+#   text     case, runs of spaces and punctuation (Unicode category P) dropped. Symbols are kept: an unreadable "�" is not punctuation.
+COMPARISON_KINDS = ("date", "amount", "airport", "text")
+_UNIT = re.compile(r"\s*(?:KGS?|K|LBS?|L)\.?$")
+_NUMBER = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$|^\.\d+$")
+_NO_VALUE = re.compile(r"^N\.?\s?([VC])\.?\s?([DVC])\.?$")
+
+
+def _date_key(value: str) -> str:
+    text = " ".join(value.upper().split())
+    for pattern, order in _DATE_FORMS:
+        m = pattern.match(text)
+        if not m:
+            continue
+        a, b, c = m.groups()
+        if order == "d m y":
+            ymd = (_year(c), _MONTHS[b[:3]], int(a))
+        elif order == "m d y":
+            ymd = (int(c), _MONTHS[a[:3]], int(b))
+        elif order == "y m d":
+            ymd = (int(a), int(b), int(c))
+        else:
+            day_first, month_first = (_year(c), int(b), int(a)), (_year(c), int(a), int(b))
+            real = [d for d in (day_first, month_first) if _real(*d)]
+            if len(real) == 2 and day_first != month_first:
+                return f"numeric:{int(a)}/{int(b)}/{_year(c)}"  # order unknowable: only the same digits agree
+            ymd = real[0] if real else day_first
+        return f"{ymd[0]:04d}-{ymd[1]:02d}-{ymd[2]:02d}" if _real(*ymd) else f"invalid:{text}"
+    return f"text:{text}"
+
+
+def _amount_key(value: str) -> str:
+    import decimal
+
+    text = _UNIT.sub("", " ".join(value.upper().split()))
+    no_value = _NO_VALUE.match(text)
+    if no_value:
+        return "N" + no_value.group(1) + no_value.group(2)
+    if not _NUMBER.match(text):
+        return f"text:{text}"
+    return format(decimal.Decimal(text.replace(",", "")).normalize(), "f")
+
+
+def _text_key(value: str) -> str:
+    import unicodedata
+
+    kept = "".join(" " if unicodedata.category(ch).startswith("P") else ch for ch in value.casefold())
+    return " ".join(kept.split())
+
+
+def comparable(kind: str, value: str) -> str:
+    """`value` in the form two readers are compared on (see above). Never shown or stored as the field's value."""
+    if kind == "date":
+        return _date_key(value)
+    if kind == "amount":
+        return _amount_key(value)
+    if kind == "airport":
+        return airports.normalise(value).upper()
+    return _text_key(value)
+
+
+def same_after_normalising(kind: str, a: str, b: str) -> bool:
+    return bool(a.strip()) and bool(b.strip()) and comparable(kind, a) == comparable(kind, b)
+
+
+def comparison_kind(validator: str | None, numeric: bool = False) -> str:
+    """The comparison for a field: by its validator type, else "amount" for a numeric field, else plain text."""
+    return {"date": "date", "amount_or_nvd": "amount", "iata_airport": "airport"}.get(validator or "", "amount" if numeric else "text")

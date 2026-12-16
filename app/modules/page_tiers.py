@@ -22,12 +22,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field as dc_field
 from typing import Mapping, Optional
 
-from app.modules import eligibility
+from app.modules import eligibility, validators
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import Association, PageLayout
 from app.modules.grounding import PageText
 from app.modules.validation import validate_fields
-from app.utils.compare import values_agree
+from app.utils.compare import NUMERIC_FIELDS, values_agree
 
 
 @dataclass
@@ -65,7 +65,12 @@ def tier_fields(
     for f in template.fields:
         value, source = primary.get(f.id, ("", ""))
         grounded = bool(value.strip()) and page.grounded(value)
-        same = [name for name, vals in others.items() if value.strip() and values_agree(f.id, vals.get(f.id, ""), value)]
+        # Same value: the scorer's comparison, or the same after normalising formatting for this kind of value (validators.comparable).
+        kind = validators.comparison_kind(getattr(f, "validator", None), f.id in NUMERIC_FIELDS)
+        same = [
+            name for name, vals in others.items()
+            if value.strip() and (values_agree(f.id, vals.get(f.id, ""), value) or validators.same_after_normalising(kind, vals.get(f.id, ""), value))
+        ]
         read_something = [name for name, vals in others.items() if (vals.get(f.id) or "").strip()]
         if not others:
             agreed = None

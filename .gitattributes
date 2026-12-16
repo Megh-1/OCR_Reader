@@ -1,0 +1,11 @@
+# Text is stored with LF in the repository whatever a clone's core.autocrlf says; shell scripts and the Dockerfile stay LF on disk too,
+# because they run inside Linux containers.
+* text=auto
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.zip binary
+*.ipynb text eol=lf

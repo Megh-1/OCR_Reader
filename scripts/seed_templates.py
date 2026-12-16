@@ -368,7 +368,11 @@ def main() -> None:
                 print(f"    {field.id:15} {field.data_type:8} floor={field.confidence_floor}  {field.validation_regex}")
         return
 
-    print(f"seeding {os.environ.get('DATABASE_URL', '(default from app.config)')}")
+    from sqlalchemy.engine import make_url
+
+    from app import config
+
+    print(f"seeding {make_url(config.DATABASE_URL).render_as_string(hide_password=True)}")  # never echo the database password
     for template_id, version in seed():
         print(f"  wrote {template_id} v{version}")
 

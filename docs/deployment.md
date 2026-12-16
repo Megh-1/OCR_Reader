@@ -1,0 +1,164 @@
+# Pilot deployment
+
+How to run the app for a pilot: one Linux host for the app, and a model server (Ollama) on a GPU machine. Access rules, roles
+and what must be true before outside users come in are in [deployment-security.md](deployment-security.md); read both.
+
+The stack is `deploy/docker-compose.prod.yml`, run from the repository root:
+
+    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/pilot.env <command>
+
+Below, `dc` stands for that prefix (`alias dc='docker compose -f deploy/docker-compose.prod.yml --env-file deploy/pilot.env'`).
+
+| Service | What it is | Reachable from |
+|---|---|---|
+| `proxy` | Caddy: HTTPS, HSTS, redirect from HTTP | the network, ports 80 and 443 (the only published ports) |
+| `frontend` | nginx: the UI, and forwarding of the API prefixes to `app` (frontend/nginx.conf) | `proxy` |
+| `app` | FastAPI; migrates the database on start | `frontend` |
+| `worker` | reads documents off the queue; `WORKER_REPLICAS` copies | - |
+| `postgres` | Postgres 17: everything, including the uploads | `app`, `worker` |
+| `redis` | Redis 7: the job queue, append-only file on | `app`, `worker` |
+
+Every service restarts on failure and has a health check (`dc ps` shows it). A worker is healthy when it is registered in Redis
+and its heartbeat is recent (`python -m app.worker --healthcheck`). The Python packages come from `requirements-lock.txt`, the
+set CI runs the tests on.
+
+## Hardware
+
+These are estimates for a pilot of a few hundred AWBs a day, not measurements; check them on the pilot's first week.
+
+- **App host:** 4 vCPU, 8 GB RAM, 100 GB SSD, Linux with Docker Engine 24+ and the compose plugin. Tesseract and page
+  preparation run on the workers' CPU: one worker per 2 vCPU is a reasonable start. The database grows by roughly the size
+  of the page images kept for review (a few hundred KB to ~1 MB per page) plus the originals until each document finishes.
+- **Model server:** a GPU machine running Ollama with `qwen3-vl:8b-instruct` and `glm-ocr` pulled. 16 GB of GPU memory or
+  more keeps both models loaded; with less, Ollama swaps them and each page takes longer. It needs no public address: only the
+  app host must reach it, and the port should be firewalled to that host.
+- **Backups:** space for the dumps elsewhere than the app host's disk (see [Backup](#backup)).
+
+## Environment variables
+
+Set in `deploy/pilot.env` (copy `deploy/pilot.env.example`; the real file is git-ignored; `chmod 600` it).
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `SITE_ADDRESS` | yes | | the name users and clients use, e.g. `awb.cargo.example.com` |
+| `TLS_MODE` | | `acme` | `acme`: a Let's Encrypt certificate (public DNS for `SITE_ADDRESS`, port 80 reachable from the internet). `internal`: Caddy's own CA, for an internal name or address |
+| `POSTGRES_PASSWORD` | yes | | the database password; long and random (`openssl rand -base64 32`) |
+| `OLLAMA_URL` | yes | | the model server's OpenAI-compatible base URL, e.g. `http://gpu-host.internal:11434/v1` |
+| `OLLAMA_TOKEN` | | empty | a bearer token, if a proxy in front of Ollama asks for one |
+| `READER_MODE` | | `page_first` | `page_first` reads every page with the page engines; `template` uses only the template path |
+| `READER_PAGE_ENGINES` | | `page_qwen3vl,page_glmocr` | which engines in `config/reader_engines.production.json` read pages |
+| `BATCH_RETRY_INTERVALS` | | `30,120,600,1800` | seconds between attempts at a document; also how long a model-server outage is waited out (below) |
+| `WORKER_REPLICAS` | | `2` | number of worker containers |
+| `INTEGRATION_API_ENABLED` | | `1` | the client API under `/api/v1` ([integration-guide.md](integration-guide.md)) |
+| `READER_PROFILE_DIR` | | `../data/reader_profiles` | host directory with reader profiles, mounted read-only; relative paths are from `deploy/` |
+| `HTTP_PORT`, `HTTPS_PORT` | | `80`, `443` | host ports of the proxy |
+| `IMAGE_TAG` | | `local` | tag of the built images; set it to the release you deploy, so a rollback can name the previous one |
+| `TZ` | | `UTC` | time zone of the logs |
+
+The session cookie is always `Secure` here; sign-in only works over HTTPS.
+
+### When the model server is down
+
+Before a document is read, the worker asks each page engine for its model list (`GET {OLLAMA_URL}/models`, 5 s timeout).
+
+- **At least one answers:** the document is read normally.
+- **None answers and a retry is left:** nothing is read or written. The document waits for its next attempt (`BATCH_RETRY_INTERVALS`), the client API shows it as `processing`, and the job log says `InferenceUnavailable`. With the defaults this waits out about 40 minutes of outage.
+- **None answers on the last attempt:** the document is read without the page engines. Pages that match a template get Tesseract values capped at spot_check. Others are refused. Either way the AWB ends as `needs_review` (`review_state` in the client API), and **no field is auto**. A person can still review it. Re-uploading it once the server is back gives a fresh read.
+
+An engine that fails in the middle of a page has the same effect: when either page engine is missing, nothing on that page is auto
+(app/modules/eligibility.py). To check the model server from the app's side:
+
+    dc exec app python scripts/check_inference.py      # exit 0: up, 1: no engine answers, 2: page mode off
+
+## First-time setup
+
+On the app host, with Docker and the compose plugin installed and this repository checked out at the release to deploy:
+
+1. **Settings.** `cp deploy/pilot.env.example deploy/pilot.env`, fill it in, `chmod 600 deploy/pilot.env`. For `TLS_MODE=acme`, point the DNS name at the host and open ports 80 and 443. For `internal`, open 443 (and 80 for the redirect).
+2. **Start.** `dc up -d --build --wait`. The first build takes several minutes. `app` runs the database migrations (`alembic upgrade head`) before it answers, and the workers wait for it.
+3. **Templates.** `dc exec app python scripts/seed_templates.py` writes the checked-in AWB templates. Run it once: each run adds a new version of every template.
+4. **First admin.** `dc exec app python scripts/manage_access.py create-user <name> --role admin` asks for the password (it is not echoed). Further staff accounts are made the same way, with `--role operator` or `--role reviewer`.
+5. **API key for the client system.** Run `dc exec app python scripts/manage_access.py create-key <client> --days 90`. The key is printed once: hand it over through the client's secret store, never by email or chat. The default scopes are `upload,documents:read,export`; revoke with `revoke-key <id>`, and list everything with `list`.
+6. **Check.**
+   - `dc ps`: every service is healthy.
+   - `dc exec app python scripts/check_inference.py`: the engines are up.
+   - `https://SITE_ADDRESS/` shows the sign-in page.
+   - `curl https://SITE_ADDRESS/api/v1/awbs/x` without a key answers 401.
+7. **Backups.** Schedule them (next section) before the first real document arrives.
+
+### HTTPS without a public name
+
+With `TLS_MODE=internal`, Caddy issues the certificate from its own root CA, kept in the `caddy_data` volume. Every browser and
+client system must trust that root once. Export it with:
+
+    dc cp proxy:/data/caddy/pki/authorities/local/root.crt ./pilot-root.crt
+
+Then install it in each client's trust store. Back up `caddy_data` (the backup script does), or the clients must trust a new root after a rebuild.
+
+## Backup
+
+    scripts/backup.sh [--out DIR] [--keep N]
+
+This runs against the live stack and writes `DIR/awb-pilot-<UTC time>/` (default `backups/`):
+
+- `idp_pipeline.dump`, from `pg_dump -Fc`, checked with `pg_restore --list`;
+- `caddy_data.tar.gz`;
+- `reader_profiles.tar.gz`;
+- a `MANIFEST` with the commit, the migration revision and a sha256 per file.
+
+`--keep N` then deletes all but the newest N backups in `DIR`.
+
+**What is stored where.** There is no upload directory. An uploaded file waits in `batch_documents.payload` until its document is finished, and the page images kept for review are in `extraction_results`, so the database dump holds the uploads. Results, review decisions, the audit trail, users and API keys (as hashes) are in it too. The Redis queue is not backed up; a restore re-queues what was mid-read.
+
+The dump contains personal data and password hashes. Keep `DIR` on encrypted storage readable by the operator only, and copy each backup off the host. A cron line for a nightly backup that keeps two weeks:
+
+    15 2 * * * cd /srv/OCR_Reader && scripts/backup.sh --keep 14 >> /var/log/awb-backup.log 2>&1
+
+## Restore
+
+    scripts/restore.sh backups/awb-pilot-<time> [--with-certificates] [--with-profiles] [--yes]
+
+The script runs these steps in order:
+
+1. Checks the files against the `MANIFEST` and asks you to type `restore`.
+2. Stops the API, workers and UI.
+3. Drops and recreates the database, then loads the dump.
+4. Marks documents that were being read or waiting for a retry at backup time as `queued`. The API re-queues them on start.
+5. Restores the certificates and the profiles, if asked.
+6. Starts the API, which migrates a backup from an older release up to the current code, then the rest.
+
+Everything written after the backup is lost, so take a fresh backup first if there is any doubt.
+
+**Tested** on 2026-12-16 with synthetic data only, on a throwaway copy of this stack (internal TLS, model server deliberately unreachable). The test ran in this order:
+
+1. Submitted a synthetic AWB through the client API over HTTPS. It retried twice, then ended `needs_review` with no auto field.
+2. Created an admin and an API key, then ran a backup.
+3. Changed the state: submitted a second AWB, revoked the key, disabled the admin and deleted the profile file.
+4. Restored with `--with-certificates --with-profiles`.
+
+Afterwards the first AWB was back with the same state, and the second was gone (404). The key worked, the admin was active and the profile file was back. Every service was healthy and the UI answered over HTTPS. Repeat the test on the pilot host before go-live, and then every quarter.
+
+## Upgrade
+
+1. Read the release notes for new variables in `deploy/pilot.env.example`, and for migrations.
+2. `scripts/backup.sh`. This backup is also the rollback.
+3. `git fetch && git checkout <release>`, then set `IMAGE_TAG=<release>` in `deploy/pilot.env`.
+4. `dc up -d --build --wait`. The API migrates the database before it answers. Workers on the old image finish their current document when stopped (SIGTERM; RQ finishes the job in hand, and the compose file allows up to 10 minutes) and are replaced.
+5. Only if the release notes say the templates changed: `dc exec app python scripts/seed_templates.py`.
+6. Run the checks from step 6 of first-time setup.
+
+**Rollback.** Migrations are not guaranteed to run backwards. To roll back:
+
+1. Check out the previous release.
+2. Set its `IMAGE_TAG`.
+3. `dc up -d --build`.
+4. `scripts/restore.sh` with the backup from step 2.
+
+Anything received since the upgrade must then be re-submitted.
+
+## Day to day
+
+- **Logs:** `dc logs -f app worker`. Each container keeps 5 files of 20 MB.
+- **More throughput:** raise `WORKER_REPLICAS` and run `dc up -d`. The model server is usually the limit, not the workers.
+- **Retention:** `scripts/apply_retention.py`, once a retention period is approved ([deployment-security.md](deployment-security.md)).
+- **Stop:** `dc down` keeps the data. `dc down -v` **deletes every volume**, the database included. Never run it on the pilot.

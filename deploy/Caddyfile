@@ -1,0 +1,35 @@
+# The only public entry point. Terminates HTTPS and forwards everything to the UI's nginx, which serves the app and forwards the
+# API prefixes to the API (frontend/nginx.conf). Settings come from deploy/pilot.env:
+#   SITE_ADDRESS  the name clients use, e.g. awb.cargo.example.com
+#   TLS_MODE      acme     = a public certificate from Let's Encrypt (needs DNS for SITE_ADDRESS and port 80 reachable)
+#                 internal = Caddy's own CA, for a pilot on an internal name or IP; clients must trust the root
+#                            (docs/deployment.md, "HTTPS without a public name")
+
+
+(tls_acme) {
+}
+
+(tls_internal) {
+	tls internal
+}
+
+{$SITE_ADDRESS} {
+	import tls_{$TLS_MODE}
+
+	encode zstd gzip
+
+	# Matches frontend/nginx.conf: a batch is up to 50 files of up to 15 MB.
+	request_body {
+		max_size 800MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	reverse_proxy frontend:80
+}

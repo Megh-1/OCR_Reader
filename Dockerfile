@@ -27,8 +27,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# The lock (requirements-lock.txt) pins every package at the versions CI and the laptops run; it includes requirements-dev.txt
+# (faker, ruff), a few MB the runtime never imports, so that the test stage and the runtime share one tested set.
+COPY requirements-lock.txt .
+RUN pip install --no-cache-dir -r requirements-lock.txt
 
 
 FROM base AS test
@@ -56,9 +58,12 @@ COPY alembic ./alembic
 COPY alembic.ini .
 # The checked-in templates. A fresh database has none, so a stack that has just come up
 # cannot classify anything until: docker compose exec app python scripts/seed_templates.py
-COPY scripts/seed_templates.py ./scripts/seed_templates.py
+COPY scripts/seed_templates.py scripts/waybill_forms.py ./scripts/
+COPY scripts/landmarks ./scripts/landmarks
 # Accounts and API keys, and the retention run: docker compose exec app python scripts/manage_access.py ...
-COPY scripts/manage_access.py scripts/apply_retention.py ./scripts/
+COPY scripts/manage_access.py scripts/apply_retention.py scripts/check_inference.py ./scripts/
+# The engines files (config/reader_engines.*.json): which model servers read a page. Secrets and URLs come from the environment.
+COPY config ./config
 
 EXPOSE 8000
 

@@ -18,3 +18,5 @@ class TextLayer:
     see app/modules/ingestion.py."""
 
     words: tuple[TextWord, ...]
+    # Straight lines the PDF draws (cell borders), as ("h" | "v", x0, y0, x1, y1) in the same page fractions: app/modules/page_layer.py.
+    rulings: tuple[tuple[str, float, float, float, float], ...] = ()

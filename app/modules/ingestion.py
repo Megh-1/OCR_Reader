@@ -106,7 +106,43 @@ def _page_text_layer(page: "fitz.Page") -> Optional[TextLayer]:
                 ),
             )
         )
-    return TextLayer(words=tuple(layer_words)) if layer_words else None
+    return TextLayer(words=tuple(layer_words), rulings=_page_rulings(page)) if layer_words else None
+
+
+RULING_MAX_THICKNESS = 0.004  # a drawn rectangle thinner than this (page fraction) is a line
+RULING_MIN_LENGTH = 0.02  # shorter strokes are glyph parts or ticks, not cell borders
+
+
+def _page_rulings(page: "fitz.Page") -> tuple:
+    """The straight lines the page draws, as ("h" | "v", x0, y0, x1, y1) page fractions in the displayed orientation. Lines, and the edges
+    of rectangles (a thin rectangle is one line). Empty when the drawings cannot be read: the image-based detection still runs."""
+    try:
+        rect, matrix = page.rect, page.rotation_matrix
+        out = []
+
+        def add(p, q):
+            a, b = fitz.Point(p) * matrix, fitz.Point(q) * matrix
+            x0, y0 = (min(a.x, b.x) - rect.x0) / rect.width, (min(a.y, b.y) - rect.y0) / rect.height
+            x1, y1 = (max(a.x, b.x) - rect.x0) / rect.width, (max(a.y, b.y) - rect.y0) / rect.height
+            if y1 - y0 <= RULING_MAX_THICKNESS and x1 - x0 >= RULING_MIN_LENGTH:
+                out.append(("h", round(x0, 4), round((y0 + y1) / 2, 4), round(x1, 4), round((y0 + y1) / 2, 4)))
+            elif x1 - x0 <= RULING_MAX_THICKNESS and y1 - y0 >= RULING_MIN_LENGTH:
+                out.append(("v", round((x0 + x1) / 2, 4), round(y0, 4), round((x0 + x1) / 2, 4), round(y1, 4)))
+
+        for drawing in page.get_drawings():
+            for item in drawing.get("items", ()):
+                if item[0] == "l":
+                    add(item[1], item[2])
+                elif item[0] == "re":
+                    r = fitz.Rect(item[1])
+                    if r.height * 1.0 / rect.height <= RULING_MAX_THICKNESS or r.width * 1.0 / rect.width <= RULING_MAX_THICKNESS:
+                        add(r.tl, r.br)
+                    else:
+                        for p, q in ((r.tl, r.tr), (r.bl, r.br), (r.tl, r.bl), (r.tr, r.br)):
+                            add(p, q)
+        return tuple(out)
+    except Exception:  # noqa: BLE001 - rulings are an aid; a text layer is never lost over them
+        return ()
 
 
 def extract_text_layers(buffer: bytes) -> list[Optional[TextLayer]]:

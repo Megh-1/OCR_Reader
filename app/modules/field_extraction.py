@@ -267,27 +267,33 @@ def _overlap_of_word(word: TextWord, box: tuple[float, float, float, float]) -> 
     return inter_w * inter_h / area
 
 
-def _in_reading_order(words: list[TextWord]) -> list[TextWord]:
-    """Top-to-bottom by line, left-to-right within a line.
+def group_lines(words: list, box=lambda w: w.bbox) -> list[list]:
+    """Words grouped into printed lines, top to bottom, each line left to right. `box(word)` gives (x0, y0, x1, y1).
 
     A line is a run of words whose vertical centres sit within half a word
     height of each other - a fixed tolerance would be wrong at both extremes,
     merging tight lines of small text and splitting one line of large text.
     """
-    def centre_y(w: TextWord) -> float:
-        return (w.bbox[1] + w.bbox[3]) / 2
+    def centre_y(w) -> float:
+        b = box(w)
+        return (b[1] + b[3]) / 2
 
-    lines: list[list[TextWord]] = []
+    lines: list[list] = []
     for word in sorted(words, key=centre_y):
-        height = word.bbox[3] - word.bbox[1]
+        height = box(word)[3] - box(word)[1]
         if lines:
             line_centre = sum(centre_y(w) for w in lines[-1]) / len(lines[-1])
-            line_height = max(w.bbox[3] - w.bbox[1] for w in lines[-1])
+            line_height = max(box(w)[3] - box(w)[1] for w in lines[-1])
             if abs(centre_y(word) - line_centre) <= 0.5 * max(height, line_height):
                 lines[-1].append(word)
                 continue
         lines.append([word])
-    return [w for line in lines for w in sorted(line, key=lambda w: w.bbox[0])]
+    return [sorted(line, key=lambda w: box(w)[0]) for line in lines]
+
+
+def _in_reading_order(words: list[TextWord]) -> list[TextWord]:
+    """Top-to-bottom by line, left-to-right within a line (group_lines)."""
+    return [w for line in group_lines(words) for w in line]
 
 
 def extract_field_from_text_layer(layer: TextLayer, field: TemplateField) -> FieldExtractionResult:

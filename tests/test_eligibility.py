@@ -76,11 +76,44 @@ def test_a_value_two_headings_claim_is_ambiguous():
     assert {"ambiguous_field_position", "value_in_another_field"} & set(t.reasons)
 
 
-def test_free_text_is_never_approved_on_agreement_alone():
+def test_an_agreed_free_text_value_under_its_own_heading_is_approved_without_a_validator():
     t = _tiers({"shipper_name": "ACME TEST EXPORTS", "nature_of_goods": "SPARE PARTS"})
     for fid in ("shipper_name", "nature_of_goods"):
-        assert t[fid].grounded and t[fid].agreed and t[fid].field_associated and t[fid].tier == "spot_check"
-        assert t[fid].reasons == ["no_validator"]
+        assert eligibility.risk_level(fid) == "free_text"
+        assert t[fid].grounded and t[fid].agreed and t[fid].field_associated and t[fid].tier == "auto", t[fid].reasons
+
+
+def test_a_free_text_value_from_the_neighbouring_box_is_held():
+    # Both readers put the goods description into the shipper's name: it is on the page and they agree, but it is under another heading.
+    t = _tiers({"shipper_name": "SPARE PARTS"})["shipper_name"]
+    assert t.grounded and t.agreed is True and t.field_associated is False and t.tier == "spot_check"
+    assert "value_in_another_field" in t.reasons and "no_validator" in t.reasons
+
+
+def test_free_text_is_held_when_another_reader_read_something_else():
+    others = {"p2": {"shipper_name": "ACME TEST EXPORTS"}, "p3": {"shipper_name": "ACME TEST EXPORT CO"}}
+    t = _tiers({"shipper_name": "ACME TEST EXPORTS"}, others=others)["shipper_name"]
+    assert t.agreed is True and t.tier == "spot_check" and t.reasons == ["no_validator"]
+
+
+def test_free_text_from_one_reader_is_never_approved():
+    t = _tiers({"shipper_name": "ACME TEST EXPORTS"}, others={})["shipper_name"]
+    assert t.tier == "spot_check" and {"single_reader", "no_validator"} <= set(t.reasons)
+
+
+def test_free_text_without_its_heading_is_held():
+    t = _tiers({"shipper_name": "ACME TEST EXPORTS"}, form(headings={"shipper": None}))["shipper_name"]
+    assert t.tier == "spot_check" and {"field_label_not_found", "no_validator"} <= set(t.reasons)
+
+
+@pytest.mark.parametrize("field_id", sorted(eligibility.CRITICAL_FIELDS))
+def test_a_critical_field_never_goes_without_a_validator(field_id):
+    from app.modules.field_grounding import Association
+    reasons = eligibility.blockers(
+        value="X1", rule_findings=[], agreed=True, second_reader=True, grounded=True, association=Association("confirmed"),
+        validator=False, risk=eligibility.risk_level(field_id), unanimous=True,
+    )
+    assert reasons == ["no_validator"]
 
 
 def test_a_free_text_field_with_a_passed_cross_field_check_can_be_approved():

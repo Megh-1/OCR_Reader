@@ -10,8 +10,10 @@ pipeline.process_page; audited trust promotion). A field is `auto` only when NON
   <field association>       the value was not found under the field's own heading (field_grounding.py)
   no_validator              no check digit, format rule or passed cross-field check that can judge this field
 
-Readers agreeing is never enough on its own: two models can read the same wrong cell. Free text (names, addresses, places, descriptions)
-has no format that can tell a right value from a wrong one, so it needs a check digit or a passed cross-field check.
+Readers agreeing is never enough on its own: two models can read the same wrong cell. Free text has no format that can tell a right value
+from a wrong one, so it needs a check digit or a passed cross-field check - except the names, addresses and descriptions in
+FREE_TEXT_AUTO_FIELDS, which may go without one when every reader that read them gave exactly the same value, it is on the page and it sits
+under the field's own heading (blockers). Critical fields (CRITICAL_FIELDS) never go without a validator.
 
 Every path calls blockers(); nothing may mark a field auto while it returns a reason.
 """
@@ -28,6 +30,25 @@ FREE_TEXT_FIELDS = frozenset({
     "carrier", "shipper_name", "shipper_address", "consignee_name", "consignee_address", "agent_name", "airport_of_departure",
     "airport_of_destination", "nature_of_goods", "accounting_information", "executed_place",
 })
+
+# Risk level per field. "critical": a wrong value moves cargo or money (the number, airports, weights, pieces, charges) - always needs a
+# deterministic validator. "free_text": names, addresses and descriptions, which no format can check - may be approved without a validator,
+# but only on the strongest evidence a page-first read has (see blockers). Every other field is "standard" and keeps the validator rule.
+CRITICAL_FIELDS = frozenset({
+    "awb_number", "airport_of_departure", "airport_of_destination", "destination_code", "first_carrier_code", "gross_weight",
+    "chargeable_weight", "pieces_rcp", "rate_charge", "total_charge", "prepaid_weight_charge", "total_other_charges_agent",
+    "total_other_charges_carrier", "total_prepaid", "declared_value_carriage", "declared_value_customs", "currency", "charges_code",
+})
+FREE_TEXT_AUTO_FIELDS = frozenset({
+    "shipper_name", "shipper_address", "consignee_name", "consignee_address", "agent_name", "nature_of_goods", "accounting_information",
+})
+
+
+def risk_level(field_id: str) -> str:
+    if field_id in CRITICAL_FIELDS:
+        return "critical"
+    return "free_text" if field_id in FREE_TEXT_AUTO_FIELDS else "standard"
+
 
 ASSOCIATION_REASONS = {  # Association.reason -> the reason stored on the field
     "label_not_found": "field_label_not_found",
@@ -66,8 +87,14 @@ def blockers(
     grounded: Optional[bool],
     association: Optional[Association],
     validator: bool,
+    risk: str = "standard",
+    unanimous: bool = False,
 ) -> list[str]:
-    """Every reason this field may not be approved without a person; [] means it may."""
+    """Every reason this field may not be approved without a person; [] means it may.
+
+    A "free_text" field with no validator is let through only when, besides everything else here, it is not blank, a second reader gave
+    exactly the same value after normalisation and no reader gave a different one (`unanimous`), it is on the page, and it was found under its
+    own heading with nothing ambiguous. Critical and standard fields always need a validator."""
     reasons = list(rule_findings)
     if not value.strip():
         reasons.append("blank")
@@ -86,7 +113,11 @@ def blockers(
             reasons.append("association_not_checked")
         elif not association.confirmed:
             reasons.append(ASSOCIATION_REASONS.get(association.reason or "", "value_not_under_label"))
-    if not validator:
+    free_text_proven = (
+        risk == "free_text" and not reasons and value.strip() != "" and second_reader and agreed is True and unanimous
+        and grounded is True and association is not None and association.confirmed
+    )
+    if not validator and not free_text_proven:
         reasons.append("no_validator")
     return reasons
 

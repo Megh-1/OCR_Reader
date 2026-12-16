@@ -9,30 +9,52 @@ A thin layer over what the review app already uses, so there is one pipeline and
 
 The awb_id is the id of that one-document batch. Access is the existing gate: rules in auth.RULES, API keys with scopes,
 and a client sees only what it uploaded. The routes answer 404 unless INTEGRATION_API_ENABLED=1, so a deployment exposes
-them only on purpose. Not here yet: idempotency (a resubmitted file is a second AWB) and webhooks (the client polls).
+them only on purpose. Not here yet: webhooks (the client polls).
+
+Idempotency: POST /awbs may carry an Idempotency-Key header (1-255 printable ASCII characters), scoped to the caller's
+owner. A first use creates the AWB (202). The same key with the same file and type_hint returns that AWB again (200) and
+queues nothing new; with anything else it is 409. No key: every POST is a new AWB, as before. Keys live in Postgres
+(idempotency_keys, unique per owner) and are written in the same transaction as the AWB, so a crash, a restart or two
+racing requests cannot make two AWBs for one key. A crash after that commit but before the job is queued leaves the AWB
+"queued" with no job; a retry with the key queues it, and so does the sweep at API start (batch.requeue_stranded).
 """
 
 from __future__ import annotations
+
+import hashlib
+import string
+from datetime import datetime, timezone
 
 from fastapi import (
     APIRouter,
     Depends,
     File,
     Form,
+    Header,
     HTTPException,
     Query,
     Response,
     UploadFile,
 )
+from psycopg.errors import UniqueViolation
+from redis.exceptions import RedisError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import config
 from app.db import SessionLocal
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.models.extraction_result import ExtractionResultRecord
+from app.models.idempotency import IdempotencyKeyRecord
 from app.modules.auth import Principal, caller
-from app.modules.batch import enqueue_uploads, read_uploads
+from app.modules.batch import (
+    check_queue,
+    enqueue_uploads,
+    ensure_queued,
+    read_uploads,
+    register_uploads,
+)
 from app.modules.export import build_export, field_status
 from app.schemas.client_api import (
     AwbReviewSummary,
@@ -44,6 +66,9 @@ from app.schemas.client_api import (
 PREFIX = "/api/v1"
 PENDING = ("queued", "processing", "retrying")
 STATUS_HEADER = "X-AWB-Status"
+IDEMPOTENCY_HEADER = "Idempotency-Key"
+_KEY_CHARS = frozenset(string.printable) - frozenset(string.whitespace) | {" "}
+_KEY_CONSTRAINT = "uq_idempotency_keys_owner_key"
 
 
 def _enabled() -> None:
@@ -113,22 +138,128 @@ def _status(doc: BatchDocumentRecord, review: AwbReviewSummary | None) -> AwbSta
     )
 
 
+def _fingerprint(data: bytes, type_hint: str | None) -> str:
+    """What makes two submissions "the same": the file's bytes and the type_hint. Not the file name, which a client may
+    regenerate on retry. The 0x00 keeps a type_hint from running into the bytes."""
+    return hashlib.sha256((type_hint or "").encode() + b"\x00" + data).hexdigest()
+
+
+def _valid_key(raw: str) -> str:
+    key = raw.strip()
+    if not 1 <= len(key) <= 255 or not set(key) <= _KEY_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "reason_code": "invalid_idempotency_key",
+                "message": f"{IDEMPOTENCY_HEADER} must be 1-255 printable ASCII characters",
+            },
+        )
+    return key
+
+
+def _find_key(session: Session, owner: str, key: str) -> IdempotencyKeyRecord | None:
+    return session.scalars(
+        select(IdempotencyKeyRecord).where(
+            IdempotencyKeyRecord.owner == owner, IdempotencyKeyRecord.key == key
+        )
+    ).one_or_none()
+
+
+def _replay(
+    record: IdempotencyKeyRecord, fingerprint: str, principal: Principal, response: Response
+) -> AwbSubmitResponse:
+    """A key seen before: the AWB it made, if this is the same request (200), else 409. Queues the AWB if a crash left it
+    registered but unqueued (ensure_queued does nothing otherwise), so a retry is also the repair."""
+    if record.fingerprint != fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "reason_code": "idempotency_key_reused",
+                "awb_id": record.batch_id,
+                "message": f"this {IDEMPOTENCY_HEADER} was already used for a different file or type_hint",
+            },
+        )
+    with SessionLocal() as session:
+        _, doc = _load(session, record.batch_id, principal)
+        document_id = doc.id
+    _queue_or_503(record.batch_id, document_id)
+    with SessionLocal() as session:
+        _, doc = _load(session, record.batch_id, principal)
+        status = _status(doc, _review(session, doc) if doc.status == "completed" else None)
+    response.status_code = 200
+    status_url, result_url = _urls(record.batch_id)
+    return AwbSubmitResponse(awb_id=record.batch_id, status=status, status_url=status_url, result_url=result_url)
+
+
+def _queue_or_503(awb_id: str, document_id: int) -> None:
+    """Queues the AWB's job if it has none. With a key, a Redis failure here does not fail the AWB: it stays "queued"
+    and the client's retry with the same key (or the start-up sweep) queues it."""
+    try:
+        ensure_queued(document_id)
+    except RedisError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "reason_code": "queue_unavailable",
+                "awb_id": awb_id,
+                "message": f"the AWB is registered but could not be queued ({type(exc).__name__}); "
+                f"retry with the same {IDEMPOTENCY_HEADER}",
+            },
+        )
+
+
+def _is_key_conflict(exc: IntegrityError) -> bool:
+    orig = exc.orig
+    return isinstance(orig, UniqueViolation) and orig.diag.constraint_name == _KEY_CONSTRAINT
+
+
 @router.post("/awbs", response_model=AwbSubmitResponse, status_code=202)
 def submit_awb(
+    response: Response,
     file: UploadFile = File(...),
     type_hint: str | None = Form(None),
+    idempotency_key: str | None = Header(None, alias=IDEMPOTENCY_HEADER),
     principal: Principal = Depends(caller),
 ) -> AwbSubmitResponse:
     """
     Accepts one AWB (PDF or image) and queues it; nothing is read before this returns.
     type_hint is optional and narrows template matching, as on the batch route. 422 if oversized, 503 if the queue is down.
+    With an Idempotency-Key (module docstring): 202 the first time, 200 with the same AWB on a repeat, 409 on a mismatch.
     """
-    awb_id = enqueue_uploads(
-        read_uploads([file]),
-        type_hint=type_hint,
-        principal=principal,
-        route=f"{PREFIX}/awbs",
-    )
+    uploads = read_uploads([file])
+    route = f"{PREFIX}/awbs"
+    if idempotency_key is None:
+        awb_id = enqueue_uploads(uploads, type_hint=type_hint, principal=principal, route=route)
+    else:
+        key = _valid_key(idempotency_key)
+        fingerprint = _fingerprint(uploads[0][1], type_hint)
+        with SessionLocal() as session:
+            seen = _find_key(session, principal.owner, key)
+        if seen is not None:
+            return _replay(seen, fingerprint, principal, response)
+
+        check_queue()
+        try:
+            with SessionLocal() as session:
+                awb_id, (document_id,) = register_uploads(session, uploads, type_hint, principal, route)
+                session.add(
+                    IdempotencyKeyRecord(
+                        owner=principal.owner, key=key, fingerprint=fingerprint, batch_id=awb_id,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+                session.commit()  # the AWB and its key, together or not at all
+        except IntegrityError as exc:
+            # Another request with this key committed first (Postgres made this one wait for it): answer as its replay.
+            if not _is_key_conflict(exc):
+                raise
+            with SessionLocal() as session:
+                winner = _find_key(session, principal.owner, key)
+            if winner is None:  # only if the winner's batch was deleted in between
+                raise
+            return _replay(winner, fingerprint, principal, response)
+        _queue_or_503(awb_id, document_id)
+
     status_url, result_url = _urls(awb_id)
     return AwbSubmitResponse(
         awb_id=awb_id, status="processing", status_url=status_url, result_url=result_url

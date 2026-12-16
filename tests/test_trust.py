@@ -10,6 +10,8 @@ import uuid
 
 import pytest
 
+import app.modules.pipeline as pipeline
+
 import app.config as config
 from app.db import SessionLocal
 from app.models.extraction_result import ExtractionResultRecord
@@ -104,8 +106,24 @@ def test_the_switch_turns_it_all_off(tid, monkeypatch):
 # ------------------------------------------------------------------------------------------------ the pipeline
 
 
-def test_a_trusted_field_is_approved_as_auto_without_a_queue_entry(client, unique_doc_type, ocr):
-    save_template(client, unique_doc_type, name_field(None))  # no validator -> a spot check, however confident
+def test_trust_cannot_approve_a_read_that_only_one_reader_saw(client, unique_doc_type, ocr):
+    save_template(client, unique_doc_type, name_field(None))
+    _check(unique_doc_type, "name", CLEAN)
+    page = process(client, unique_doc_type, 97)
+
+    field = page["result"]["fields"]["name"]
+    assert field["approval_tier"] == "spot_check" and field["auto_basis"] is None
+    assert len(page["spot_check_queue_ids"]) == 1
+
+
+@pytest.fixture()
+def nothing_blocks(monkeypatch):
+    """The trust mechanism itself, as it would apply where the shared policy finds nothing missing."""
+    monkeypatch.setattr(pipeline.eligibility, "cap_single_read", lambda template, summary: {})
+
+
+def test_a_trusted_field_is_approved_as_auto_without_a_queue_entry(client, unique_doc_type, ocr, nothing_blocks):
+    save_template(client, unique_doc_type, name_field(None))  # no validator -> Module 7 says spot check, however confident
     _check(unique_doc_type, "name", CLEAN)
     page = process(client, unique_doc_type, 97)
 
@@ -125,7 +143,7 @@ def test_an_untrusted_field_is_still_a_spot_check(client, unique_doc_type, ocr):
     assert len(page["spot_check_queue_ids"]) == 1
 
 
-def test_a_random_share_of_a_trusted_field_still_goes_to_a_person(client, unique_doc_type, ocr, monkeypatch):
+def test_a_random_share_of_a_trusted_field_still_goes_to_a_person(client, unique_doc_type, ocr, monkeypatch, nothing_blocks):
     save_template(client, unique_doc_type, name_field(None))
     _check(unique_doc_type, "name", CLEAN)
     monkeypatch.setattr(trust, "audit_this", lambda: True)

@@ -27,6 +27,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+from api_auth import headers as api_headers  # noqa: E402
 from export_batch_json import same  # noqa: E402
 
 GOLD = ROOT / "data" / "gold_real"
@@ -42,11 +43,11 @@ def main() -> int:
     docs = [d for d in split["documents"] if not d.get("burned")]
     files = [("files", (d["file"], (GOLD / d["file"]).read_bytes(), "application/pdf")) for d in docs]
     t0 = time.time()
-    r = httpx.post(args.api + "/documents/batch", files=files, timeout=600)
+    r = httpx.post(args.api + "/documents/batch", files=files, timeout=600, headers=api_headers())
     r.raise_for_status()
     bid = r.json()["batch_id"]
     while True:
-        with urllib.request.urlopen(f"{args.api}/documents/batch/{bid}/status", timeout=60) as resp:
+        with urllib.request.urlopen(urllib.request.Request(f"{args.api}/documents/batch/{bid}/status", headers=api_headers()), timeout=60) as resp:
             status = json.load(resp)
         if not any(d["status"] in ("queued", "processing", "retrying") for d in status["documents"]):
             break

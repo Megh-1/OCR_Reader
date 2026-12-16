@@ -1,0 +1,6 @@
+# The 8-digit serial+check of every made-up AWB number in the repo. audit_sensitive.py reports any other one that has a valid check digit.
+06480751
+12345675
+27572790
+84340115
+88693662

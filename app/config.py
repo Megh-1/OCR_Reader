@@ -401,12 +401,12 @@ DIGIT_WHITELIST_PSM: int = 7
 # 0.0-1.0, the same scale as a template field's confidence_floor.
 #
 # Why a validator is required: every wrong value Module 7 ever accepted on the
-# synthetic corpus (shipper_name 'TE' for 'TF' and label bleed, flight_date 'EKO565'
-# for 'EK0565', declared_value_customs 'NVG' for 'NVC', accounting_information with
+# synthetic corpus (shipper_name 'TE' for 'TF' and label bleed, flight_date 'EKO999'
+# for 'EK0999', declared_value_customs 'NVG' for 'NVC', accounting_information with
 # stray leading characters) was in a field with no regex or checksum, at confidence
 # 64-87. Only a 3-5 point margin under 0.90 kept them out of auto; a misread at 91
 # would have shipped. Now no confidence can auto-approve such a field. flight_date
-# has since gained a regex, which rejects 'EKO565' outright.
+# has since gained a regex, which rejects 'EKO999' outright.
 #
 # PROVISIONAL, measured on SYNTHETIC input. The 20-file synthetic waybill corpus plus
 # the two real files, through POST /documents/batch on the Docker stack (Debian
@@ -614,3 +614,15 @@ def resolve_tesseract_cmd(
 
 
 TESSERACT_CMD: str | None = resolve_tesseract_cmd()
+
+
+# Authentication (app/modules/auth.py). ON unless AUTH_DISABLED=1, which opens every endpoint to anyone who can reach the server: for local
+# development and tests only, never with real documents on a shared machine.
+AUTH_ENABLED: bool = os.environ.get("AUTH_DISABLED", "") != "1"
+PASSWORD_MIN_LENGTH: int = 12
+LOGIN_MAX_FAILURES: int = 5  # wrong passwords in a row before the account is locked
+LOGIN_LOCK_MINUTES: int = 15
+SESSION_HOURS: int = int(os.environ.get("SESSION_HOURS", "12"))
+SESSION_IDLE_MINUTES: int = int(os.environ.get("SESSION_IDLE_MINUTES", "60"))
+# The session cookie is only sent over HTTPS (browsers make an exception for http://localhost). Set 0 only for a trial over plain HTTP.
+SESSION_COOKIE_SECURE: bool = os.environ.get("SESSION_COOKIE_SECURE", "1") != "0"

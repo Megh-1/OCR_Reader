@@ -22,12 +22,14 @@ from collections import defaultdict
 from types import SimpleNamespace
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 import app.config as config
 from app.db import SessionLocal
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
 from app.modules import trust
@@ -39,7 +41,8 @@ from app.utils.stats import clean_checks_needed, clopper_pearson_upper
 
 router = APIRouter()
 
-BULK_ELIGIBLE_WHY = trust.TRUSTABLE_WHY
+# "unconfirmed" is left out: a value not tied to the page or to its field is looked at on its own.
+BULK_ELIGIBLE_WHY = (*trust.TRUSTABLE_WHY, "needs_second_reader")
 MIN_AUDIT_FRACTION = 0.05  # a bulk accept always leaves at least this share (and at least one entry) for a person
 DEFAULT_AUDIT_FRACTION = 0.10
 
@@ -84,7 +87,9 @@ class BulkAcceptRequest(BaseModel):
     audit_fraction: float = Field(default=DEFAULT_AUDIT_FRACTION, ge=MIN_AUDIT_FRACTION, le=0.5)
 
 
-def bulk_accept(entry_ids: list[int], audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None) -> dict:
+def bulk_accept(
+    entry_ids: list[int], audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None, actor: str = audit.SYSTEM,
+) -> dict:
     ids = list(dict.fromkeys(entry_ids))
     rng = rng or random.Random()
     with SessionLocal() as session:
@@ -100,15 +105,15 @@ def bulk_accept(entry_ids: list[int], audit_fraction: float = DEFAULT_AUDIT_FRAC
             if i in held:
                 row.payload = {**row.payload, "audit": True}
             else:
-                apply_confirmed_value(session, row, SpotCheckPayload.model_validate(row.payload).original_value, via="bulk")
+                apply_confirmed_value(session, row, SpotCheckPayload.model_validate(row.payload).original_value, via="bulk", actor=actor)
         session.commit()
     return {"accepted": [i for i in ids if i not in held], "held_for_audit": sorted(held)}
 
 
 @router.post("/review/bulk")
-def post_bulk_accept(body: BulkAcceptRequest) -> dict:
+def post_bulk_accept(body: BulkAcceptRequest, principal: Principal = Depends(caller)) -> dict:
     try:
-        return bulk_accept(body.entry_ids, body.audit_fraction)
+        return bulk_accept(body.entry_ids, body.audit_fraction, actor=principal.owner)
     except BulkRefusedError as exc:
         raise HTTPException(status_code=422, detail={"message": str(exc), "refused": {str(k): v for k, v in exc.refused.items()}})
 
@@ -137,7 +142,10 @@ class BulkCorrectRequest(BaseModel):
     audit_fraction: float = Field(default=DEFAULT_AUDIT_FRACTION, ge=MIN_AUDIT_FRACTION, le=0.5)
 
 
-def bulk_correct(entry_ids: list[int], corrected_value: str, audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None) -> dict:
+def bulk_correct(
+    entry_ids: list[int], corrected_value: str, audit_fraction: float = DEFAULT_AUDIT_FRACTION, rng: Optional[random.Random] = None,
+    actor: str = audit.SYSTEM,
+) -> dict:
     """One typed value written to every entry of a group, bar a random sample held back for a person to look at alone.
     All or nothing. Every entry must be the same field of the same template version, and the value must satisfy that
     field's own format rule (the rule Module 7 would apply), so a typo cannot be fanned out over a whole group."""
@@ -170,15 +178,15 @@ def bulk_correct(entry_ids: list[int], corrected_value: str, audit_fraction: flo
             if i in held:
                 rows[i].payload = {**rows[i].payload, "audit": True}
             else:
-                apply_confirmed_value(session, rows[i], value, via="bulk")
+                apply_confirmed_value(session, rows[i], value, via="bulk", actor=actor)
         session.commit()
     return {"corrected": [i for i in ids if i not in held], "held_for_audit": sorted(held), "value": value}
 
 
 @router.post("/review/bulk-correct")
-def post_bulk_correct(body: BulkCorrectRequest) -> dict:
+def post_bulk_correct(body: BulkCorrectRequest, principal: Principal = Depends(caller)) -> dict:
     try:
-        return bulk_correct(body.entry_ids, body.corrected_value, body.audit_fraction)
+        return bulk_correct(body.entry_ids, body.corrected_value, body.audit_fraction, actor=principal.owner)
     except BulkRefusedError as exc:
         raise HTTPException(status_code=422, detail={"message": str(exc), "refused": {str(k): v for k, v in exc.refused.items()}})
 
@@ -224,7 +232,7 @@ class AcceptAgreedRequest(BaseModel):
 
 
 @router.post("/review/accept-agreed")
-def post_accept_agreed(body: AcceptAgreedRequest) -> dict:
+def post_accept_agreed(body: AcceptAgreedRequest, principal: Principal = Depends(caller)) -> dict:
     """The server picks the entries (the client cannot widen the set), then runs the ordinary bulk accept, audit sample
     included. Resolutions are `bulk`, so none of it counts as evidence for trusting a field."""
     with SessionLocal() as session:
@@ -234,7 +242,7 @@ def post_accept_agreed(body: AcceptAgreedRequest) -> dict:
             raise HTTPException(status_code=404, detail=str(exc))
     if not ids:
         return {"accepted": [], "held_for_audit": []}
-    return bulk_accept(ids, body.audit_fraction)
+    return bulk_accept(ids, body.audit_fraction, actor=principal.owner)
 
 
 # ---------------------------------------------------------------------------------------------------------

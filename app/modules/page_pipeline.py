@@ -17,8 +17,9 @@ from typing import Optional
 
 from app import config
 from app.models.text_layer import TextLayer
-from app.modules import page_reader
+from app.modules import locate, page_reader
 from app.modules.field_extraction import FieldExtractionResult
+from app.modules.field_grounding import PageLayout, Word
 from app.modules.grounding import page_text
 from app.modules.page_tiers import TieredField, tier_fields
 from app.modules.template_store import get_latest_template
@@ -44,6 +45,7 @@ class PageFirstRead:
     crop_review_image: Optional[bytes] = None
     crop_reader: Optional[str] = None
     engines_down: list[str] = dc_field(default_factory=list)  # configured page engines that gave no answer for this page
+    words: Optional[list[Word]] = None  # the page's words, read once: field association here and the Review screen's evidence
 
 
 def enabled() -> bool:
@@ -90,6 +92,26 @@ def read_pages(specs: list[EngineSpec], page_bytes: bytes, text_layer: Optional[
         return list(pool.map(one, specs))
 
 
+def page_words(image_bytes: bytes, text_layer: Optional[TextLayer]) -> Optional[list[Word]]:
+    """The words field association works on: the PDF's own, or one Tesseract pass over `image_bytes`. None when the page cannot be read."""
+    if text_layer is not None:
+        return [(w.text, w.bbox) for w in text_layer.words]
+    try:
+        return list(locate.page_words(image_bytes))
+    except Exception:  # noqa: BLE001 - without words nothing is associated, so nothing is auto
+        log.exception("page mode: could not read the page's words; no field can be auto-approved")
+        return None
+
+
+def reread_headings(layout: PageLayout, values: dict[str, str], image_bytes: bytes) -> PageLayout:
+    """PageLayout.reread with a higher-resolution Tesseract read of each area of `image_bytes`. A failure keeps the layout as it was."""
+    try:
+        return layout.reread(values, lambda area: locate.region_words(image_bytes, area))
+    except Exception:  # noqa: BLE001 - without the re-read a missing heading stays missing, which only holds fields back
+        log.exception("page mode: re-reading missed headings failed; the page's own words are used")
+        return layout
+
+
 def _confidence(t: TieredField) -> float:
     """What the UI shows as confidence for a page-engine value: the share of the three pieces of evidence it has (rules passed, on the page, a
     second reader agrees). 100 = all three; the tier, not this number, is the decision."""
@@ -106,10 +128,11 @@ def build_summary(tiers: dict[str, TieredField]) -> ValidationSummary:
 
 
 def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_template: Optional[TemplateOut], crop_runner, field_image_bytes: bytes,
-                    vlm_bytes: Optional[bytes] = None) -> Optional[PageFirstRead]:
+                    vlm_bytes: Optional[bytes] = None, template_boxes: Optional[dict] = None) -> Optional[PageFirstRead]:
     """Read the page with the page engines. `crop_runner()` -> PageExtraction of the template path (called only when a template matched and the
-    crop engine is on). `vlm_bytes` is the image every page engine is shown (page_prep.vlm_image); `page_bytes` when None. Returns None when page
-    mode cannot be used for this page (see the module doc)."""
+    crop engine is on). `vlm_bytes` is the image every page engine is shown (page_prep.vlm_image); `page_bytes` when None. `template_boxes` are
+    the matched template's field boxes on `field_image_bytes`, used when the crop engine did not run. Returns None when page mode cannot be used
+    for this page (see the module doc)."""
     if matched_template is not None and not is_awb_schema(matched_template):
         return None
     schema = matched_template or get_latest_template(BASE_SCHEMA_ID)
@@ -130,10 +153,18 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
         crop = crop_runner()
         others[f"template_{crop.reader}"] = {fid: e.raw_text for fid, e in crop.fields.items()}
     page = page_text(field_image_bytes, text_layer, ocr=text_layer is None)
-    tiers = tier_fields(schema, {fid: (f.value, f.source_text) for fid, f in primary.fields.items()}, primary.engine, others, page)
+    # Words and template boxes must describe the same image: the crop path's own review image when it made one.
+    source = crop.review_image_bytes if crop else field_image_bytes
+    boxes = (crop.field_boxes if crop else template_boxes) if matched_template is not None else None
+    words = page_words(source, text_layer)
+    layout = PageLayout(words, schema.fields) if words is not None else None
+    if layout is not None:  # headings OCR missed are looked for again around the primary reader's values, on the same image
+        layout = reread_headings(layout, {fid: f.value for fid, f in primary.fields.items()}, source)
+    tiers = tier_fields(schema, {fid: (f.value, f.source_text) for fid, f in primary.fields.items()}, primary.engine, others, page, layout, boxes)
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,
         engines_used=[r.engine for r in reads], crop_fields=crop.fields if crop else None,
         crop_review_image=crop.review_image_bytes if crop else None, crop_reader=crop.reader if crop else None,
         engines_down=[s.name for s in specs if s.name not in {r.engine for r in reads}],
+        words=words,
     )

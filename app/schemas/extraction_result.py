@@ -27,6 +27,9 @@ class FieldResult(BaseModel):
     source_text: Optional[str] = None  # the words on the page the primary engine says it took the value from
     grounded: Optional[bool] = None  # the value is on the page (text layer, or a fuzzy match with the page's own OCR words)
     agreed: Optional[bool] = None  # a second reader gave the same value; False: readers disagree; None: no second reader read it
+    # The value is printed under this field's own heading (app/modules/field_grounding.py), a separate question from `grounded`. None: not assessed.
+    field_associated: Optional[bool] = None
+    association: Optional[dict] = None  # the decision: status, reason, the heading used, its box and the value's boxes (page fractions)
 
 
 class CompiledResult(BaseModel):

@@ -7,10 +7,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { reasonText } from '@/lib/tiers';
+import { reasonText, WHY_SHORT } from '@/lib/tiers';
 import { cn, fmtConf } from '@/lib/utils';
-
-const WHY = { no_validator: 'No format rule', blank_optional: 'Not found', below_auto_threshold: 'Not confirmed' };
 
 /**
  * One field across every document of the upload: the same crop, one value per document, in a column. Scanning a column is
@@ -99,7 +97,7 @@ export function FieldColumn({ group: g, field, batchId, onChanged }) {
                     ))
                   ) : (
                     <Badge tone="warning" size="sm">
-                      {WHY[e.why] ?? e.why}
+                      {WHY_SHORT[e.why] ?? e.why}
                     </Badge>
                   )}
                 </div>

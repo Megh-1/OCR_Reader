@@ -1,0 +1,14 @@
+{
+  "approved_by": "",
+  "approved_on": null,
+  "days": {
+    "uploads": null,
+    "page_originals": null,
+    "page_images": null,
+    "ocr_evidence": null,
+    "records": null,
+    "audit": null,
+    "backups": null
+  },
+  "backups_dir": "backups"
+}

@@ -69,11 +69,12 @@ def test_a_confident_field_with_no_validator_is_a_spot_check_saying_so(client, u
     assert entry["entry_type"] == "spot_check" and entry["payload"]["why"] == "no_validator"
 
 
-def test_an_auto_field_is_not_enqueued_at_all(client, unique_doc_type, ocr):
+def test_a_confident_validated_read_by_one_reader_is_queued_for_a_person(client, unique_doc_type, ocr):
     save_template(client, unique_doc_type, name_field(r"^[A-Za-z ]+$"))
     page = process(client, unique_doc_type, 97)
 
-    assert page["spot_check_queue_ids"] == [] and pending_for(client, page["extraction_result_id"]) == []
+    [entry] = pending_for(client, page["extraction_result_id"])
+    assert entry["entry_type"] == "spot_check" and entry["payload"]["why"] == "needs_second_reader"
 
 
 def test_a_flagged_field_records_its_confidence(client, unique_doc_type, ocr):
@@ -133,7 +134,7 @@ def test_results_are_listed_newest_first_with_tier_counts(client, unique_doc_typ
 
     assert [r["id"] for r in listed] == [second, first]
     assert listed[0]["tier_counts"] == {"auto": 0, "spot_check": 1, "review": 0, "unknown": 0}
-    assert listed[1]["tier_counts"]["auto"] == 1 and listed[1]["has_image"] is True
+    assert listed[1]["tier_counts"]["spot_check"] == 1 and listed[1]["has_image"] is True
     assert listed[0]["template_id"] == unique_doc_type and listed[0]["field_count"] == 1
 
 
@@ -164,7 +165,7 @@ def test_batches_are_listed_with_their_document_counts(client):
 
 def test_correcting_a_field_writes_the_value_and_is_reflected_on_read(client, unique_doc_type, ocr):
     save_template(client, unique_doc_type, name_field(r"^[A-Za-z ]+$"))
-    page = process(client, unique_doc_type, 97)  # auto - no queue entry, nothing pending
+    page = process(client, unique_doc_type, 97)  # accepted by Module 7, waiting for a spot check
     result_id = page["extraction_result_id"]
 
     resp = client.patch(f"/results/{result_id}/fields/name", json={"value": "A Better Name"})
@@ -172,8 +173,10 @@ def test_correcting_a_field_writes_the_value_and_is_reflected_on_read(client, un
     assert resp.status_code == 200
     assert resp.json() == {
         "field_id": "name", "value": "A Better Name", "confidence": 97.0,
-        "needs_review": False, "reasons": [], "approval_tier": "auto", "auto_basis": None, "verified_by": "person",
+        "needs_review": False, "reasons": ["single_reader", "grounding_not_checked", "association_not_checked"],
+        "approval_tier": "spot_check", "auto_basis": None, "verified_by": "person",
         "engines": None, "source_text": None, "grounded": None, "agreed": None,  # only a page-engine read carries these
+        "field_associated": None, "association": None,
     }
     assert client.get(f"/results/{result_id}").json()["fields"]["name"]["value"] == "A Better Name"
 

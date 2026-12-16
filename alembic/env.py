@@ -7,6 +7,8 @@ from alembic import context
 
 from app.config import DATABASE_URL
 from app.db import Base
+from app.models.audit import AuditEventRecord  # noqa: F401 (registers the table on Base.metadata)
+from app.models.auth import ApiKeyRecord, SessionRecord, UserRecord  # noqa: F401 (registers the tables on Base.metadata)
 from app.models.batch import BatchDocumentRecord, BatchRecord  # noqa: F401 (registers the tables on Base.metadata)
 from app.models.engine_selection import EngineChainLogRecord, EnginePairRecord, EnginePromotionRecord, EngineScorecardRecord, LabelledExampleRecord  # noqa: F401 (registers the tables on Base.metadata)
 from app.models.extraction_result import ExtractionResultRecord  # noqa: F401 (registers the table on Base.metadata)

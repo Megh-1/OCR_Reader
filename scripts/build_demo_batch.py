@@ -52,7 +52,7 @@ def main() -> int:
     n_m = args.per_form or (26 if hardest else 25)
     n_b = args.per_form or (24 if hardest else 25)
     args.inject = args.inject if args.inject is not None else (8 if hardest else 5)
-    base_m = next((ROOT / "tests" / "fixtures").glob("17606067736*.pdf"))
+    base_m = next((ROOT / "tests" / "fixtures").glob("*2025-02-26-16-44AWB*.pdf"))
     rng = random.Random(args.seed)
     if args.out.exists():
         shutil.rmtree(args.out)

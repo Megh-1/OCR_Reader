@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { reasonText } from '@/lib/tiers';
+import { reasonText, WHY_SHORT } from '@/lib/tiers';
 import { useAdvanced } from '@/lib/settings';
 import { cn, fmtConf } from '@/lib/utils';
 
@@ -339,7 +339,7 @@ function DocumentGroup({ group: g, templates, onChanged }) {
                     ))
                   ) : (
                     <Badge tone="warning" size="sm">
-                      {e.why === 'no_validator' ? 'No format rule' : e.why === 'blank_optional' ? 'Not found' : 'Low confidence'}
+                      {WHY_SHORT[e.why] ?? e.why}
                     </Badge>
                   )}
                 </div>

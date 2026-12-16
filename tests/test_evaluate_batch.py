@@ -72,5 +72,5 @@ def test_worker_seconds_come_from_the_iso_timestamps():
 def test_the_validator_map_knows_which_seeded_fields_have_only_confidence():
     validated = _validated_fields()
     assert validated[("air_waybill", "awb_number")] and validated[("air_waybill", "pieces_rcp")]
-    assert validated[("air_waybill", "flight_date")]  # since the regex that rejects "EKO565/27FEB"
+    assert validated[("air_waybill", "flight_date")]  # since the regex that rejects "EKO999/27FEB"
     assert not validated[("air_waybill", "shipper_name")] and not validated[("air_waybill", "consignee_name")]

@@ -20,13 +20,15 @@ import io
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from PIL import Image
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.config import ORIGINAL_PAGE_JPEG_QUALITY, ORIGINAL_PAGE_MAX_LONG_EDGE_PX, REVIEW_IMAGE_JPEG_QUALITY, REVIEW_IMAGE_MAX_WIDTH
 from app.db import SessionLocal
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.models.extraction_result import ExtractionResultRecord, PageOriginalRecord
 from app.models.review_queue import ReviewQueueRecord
 from app.modules.trust import clear_trust_cache
@@ -67,7 +69,7 @@ def compile_output(template_id: str, version: int, validation_summary: Validatio
 
 def persist_result(
     compiled_result: CompiledResult, page_image: bytes | None = None, page_meta: dict | None = None, original_page: dict | None = None,
-    page_words: dict | None = None,
+    page_words: dict | None = None, owner: str | None = None, engine_config: dict | None = None,
 ) -> int:
     """
     Inserts one log-entry row. Uses Pydantic's typed serialization
@@ -98,13 +100,32 @@ def persist_result(
             page_image=page_image,
             page_meta=page_meta,
             page_words=page_words,
+            owner=owner,
         )
         session.add(record)
         session.flush()
         if original_page is not None:
             session.add(PageOriginalRecord(extraction_result_id=record.id, **original_page))
+        _audit_extraction(session, record, compiled_result, engine_config or {})
         session.commit()
         return record.id
+
+
+def _audit_extraction(session, record: ExtractionResultRecord, compiled_result: CompiledResult, engine_config: dict) -> None:
+    """What read the page and with which settings, and what was approved on what grounds. No field values."""
+    auto, held = {}, {}
+    for field_id, f in compiled_result.fields.items():
+        if f.approval_tier == "auto":
+            auto[field_id] = {"basis": f.auto_basis or "rules", "engines": f.engines, "grounded": f.grounded,
+                              "field_associated": f.field_associated, "agreed": f.agreed}
+        else:
+            held[field_id] = {"tier": f.approval_tier, "reasons": f.reasons}
+    audit.record(
+        session, "extraction.completed", audit.SYSTEM, result_id=record.id, requested_by=record.owner, template_id=record.template_id,
+        template_version=record.template_version, template_matched=record.template_matched, status=record.overall_status,
+        engine_config=engine_config,
+    )
+    audit.record(session, "approval.decided", audit.SYSTEM, result_id=record.id, auto=auto, held=held)
 
 
 def make_review_render(image_bytes: bytes, max_width: int = REVIEW_IMAGE_MAX_WIDTH) -> bytes:
@@ -178,8 +199,18 @@ class ResultSummary(BaseModel):
     quality_flags: list[str] = []  # advisory notes about the page image (page_quality.py); [] when none or not measured
 
 
+def _require_result(result_id: int, principal: Principal) -> None:
+    """404 for a result that does not exist or belongs to another client."""
+    with SessionLocal() as session:
+        row = session.execute(select(ExtractionResultRecord.id, ExtractionResultRecord.owner).where(ExtractionResultRecord.id == result_id)).first()
+    if row is None or not principal.may_see(row.owner):
+        raise HTTPException(status_code=404, detail=f"No result found for id {result_id}")
+
+
 @router.get("/results", response_model=list[ResultSummary])
-def list_results(limit: int = Query(50, ge=1, le=200), template_id: Optional[str] = None) -> list[ResultSummary]:
+def list_results(
+    limit: int = Query(50, ge=1, le=200), template_id: Optional[str] = None, principal: Principal = Depends(caller),
+) -> list[ResultSummary]:
     """Newest first. Selects columns explicitly so the stored page images are never loaded."""
     stmt = select(
         ExtractionResultRecord.id, ExtractionResultRecord.template_id, ExtractionResultRecord.template_version,
@@ -188,6 +219,8 @@ def list_results(limit: int = Query(50, ge=1, le=200), template_id: Optional[str
     ).order_by(ExtractionResultRecord.id.desc()).limit(limit)
     if template_id is not None:
         stmt = stmt.where(ExtractionResultRecord.template_id == template_id)
+    if principal.only_own is not None:
+        stmt = stmt.where(ExtractionResultRecord.owner == principal.only_own)
     with SessionLocal() as session:
         rows = session.execute(stmt).all()
     summaries = []
@@ -204,16 +237,16 @@ def list_results(limit: int = Query(50, ge=1, le=200), template_id: Optional[str
 
 
 @router.get("/results/{result_id}", response_model=CompiledResult)
-def get_result(result_id: int) -> CompiledResult:
+def get_result(result_id: int, principal: Principal = Depends(caller)) -> CompiledResult:
     with SessionLocal() as session:
         record = session.get(ExtractionResultRecord, result_id)
-    if record is None:
+    if record is None or not principal.may_see(record.owner):
         raise HTTPException(status_code=404, detail=f"No result found for id {result_id}")
     return _record_to_compiled_result(record)
 
 
 @router.patch("/results/{result_id}/fields/{field_id}", response_model=FieldResult)
-def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate) -> FieldResult:
+def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate, principal: Principal = Depends(caller)) -> FieldResult:
     """
     Direct correction from the Results screen: writes a field's value on an already-persisted
     result, independent of the review queue - the field need never have been flagged (an `auto`
@@ -243,6 +276,10 @@ def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate) 
         record.fields = updated_fields
         from app.modules.engine_selection.store import record_label  # a person's correction is a label too
         record_label(session, record.template_id, record.template_version, record.id, field_id, body.value, machine_value, None)
+        audit.record(
+            session, "field.corrected" if body.value != machine_value else "field.confirmed", principal.owner, result_id=record.id,
+            field_id=field_id, previous=machine_value, new=body.value, via="results_screen",
+        )
 
         if not any(f["needs_review"] for f in updated_fields.values()):
             record.overall_status = "complete"
@@ -282,11 +319,12 @@ def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate) 
 
 
 @router.get("/results/{result_id}/locate")
-def locate_result_field(result_id: int, field_id: str = Query(..., min_length=1)) -> dict:
+def locate_result_field(result_id: int, field_id: str = Query(..., min_length=1), principal: Principal = Depends(caller)) -> dict:
     """The evidence for one field on the stored page (app/modules/evidence.py): `status`, whether it is `reliable`, the `boxes` to mark and,
     when the place is uncertain, every `candidates` place. Boxes are fractions of the stored page image. Display only."""
     from app.modules.evidence import evidence_for
 
+    _require_result(result_id, principal)
     with SessionLocal() as session:
         outcome = evidence_for(session, [(result_id, field_id)])[(result_id, field_id)]
     if outcome["status"] == "missing":
@@ -297,9 +335,10 @@ def locate_result_field(result_id: int, field_id: str = Query(..., min_length=1)
 
 
 @router.get("/results/{result_id}/page")
-def get_result_page(result_id: int) -> dict:
+def get_result_page(result_id: int, principal: Principal = Depends(caller)) -> dict:
     """What was measured about the page this result came from: orientation, quality measurements and advisory flags, and which image the page
     engines were shown. Display and audit only; none of it takes part in a field's tier."""
+    _require_result(result_id, principal)
     with SessionLocal() as session:
         meta = session.scalar(select(ExtractionResultRecord.page_meta).where(ExtractionResultRecord.id == result_id))
         exists = session.scalar(select(ExtractionResultRecord.id).where(ExtractionResultRecord.id == result_id))
@@ -310,8 +349,9 @@ def get_result_page(result_id: int) -> dict:
 
 
 @router.get("/results/{result_id}/original")
-def get_result_original(result_id: int) -> Response:
+def get_result_original(result_id: int, principal: Principal = Depends(caller)) -> Response:
     """The page as it was ingested, before any orientation fix or preprocessing (audit copy; see make_original_record)."""
+    _require_result(result_id, principal)
     with SessionLocal() as session:
         row = session.get(PageOriginalRecord, result_id)
     if row is None:
@@ -320,11 +360,11 @@ def get_result_original(result_id: int) -> Response:
 
 
 @router.get("/results/{result_id}/image")
-def get_result_image(result_id: int) -> Response:
+def get_result_image(result_id: int, principal: Principal = Depends(caller)) -> Response:
     """The page this extraction ran against, for Module 9's review view."""
     with SessionLocal() as session:
         record = session.get(ExtractionResultRecord, result_id)
-    if record is None:
+    if record is None or not principal.may_see(record.owner):
         raise HTTPException(status_code=404, detail=f"No result found for id {result_id}")
     if record.page_image is None:
         raise HTTPException(status_code=404, detail=f"Result {result_id} has no stored page image")

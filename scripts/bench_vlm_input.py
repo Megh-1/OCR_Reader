@@ -190,7 +190,8 @@ def run_mode(mode: str, files: list[Path], slot: int, workers: int, warmup: bool
         raise RuntimeError(f"port {port} is already in use: stop what is listening there, then rerun")
     redis_base = os.environ.get("REDIS_URL", "redis://localhost:6379/0").rsplit("/", 1)[0]
     env = {**os.environ, **{k: os.environ.get(k, v) for k, v in SETTING_DEFAULTS.items()}, "READER_VLM_INPUT": mode, "REDIS_URL": f"{redis_base}/{slot + 1}", "PYTHONUNBUFFERED": "1",
-           "BATCH_QUEUE_NAME": f"idp-bench-{uuid.uuid4().hex[:8]}"}  # jobs and workers left from an earlier run cannot reach this one
+           "BATCH_QUEUE_NAME": f"idp-bench-{uuid.uuid4().hex[:8]}",  # jobs and workers left from an earlier run cannot reach this one
+           "AUTH_DISABLED": "1"}  # a private API on 127.0.0.1, started and stopped by this script
     procs = [subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)], cwd=ROOT, env=env)]
     procs += [subprocess.Popen([sys.executable, "-m", "app.worker"], cwd=ROOT, env=env) for _ in range(workers)]
     api = f"http://127.0.0.1:{port}"

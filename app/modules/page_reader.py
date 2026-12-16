@@ -147,6 +147,35 @@ def encode_image(png: bytes, max_long_edge: int = PAGE_MAX_LONG_EDGE_PX) -> tupl
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 
 
+# GLM-OCR copies a quotation mark printed on the page into a value without escaping it (`"x": "A ""B"" C",`), which makes the
+# whole reply invalid JSON: on DEV document 11 that threw away all 33 fields in every run. Its replies hold one field per line,
+# so as a LAST resort each line is read as key, then everything up to the line's final quote as the value, with the inner quotes
+# escaped. Nothing in a value is changed or dropped. Any line that is not exactly one such entry refuses the whole reply.
+_ENTRY = re.compile(r'^\s*"([A-Za-z0-9_]+)"\s*:\s*(.*?)\s*,?\s*$')
+_BARE_QUOTE = re.compile(r'(?<!\\)"')
+_NEXT_KEY = re.compile(r'"\s*,\s*"[A-Za-z0-9_]+"\s*:')
+
+
+def _parse_lines(body: str) -> Optional[dict]:
+    lines = [line for line in body.splitlines() if line.strip()]
+    if len(lines) < 3 or lines[0].strip() != "{" or lines[-1].strip() != "}":
+        return None
+    data: dict = {}
+    for line in lines[1:-1]:
+        m = _ENTRY.match(line)
+        if m is None or m.group(1) in data:
+            return None
+        raw = m.group(2)
+        if _NEXT_KEY.search(raw):  # a second entry on the same line: not the one-field-per-line shape this fallback trusts
+            return None
+        if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+            raw = '"' + _BARE_QUOTE.sub('\\"', raw[1:-1]) + '"'
+        try:
+            data[m.group(1)] = json.loads(raw)
+        except ValueError:
+            return None
+    return data
+
 def parse_reply(text: str, ids: list[str]) -> Optional[dict[str, ReadField]]:
     """The reply's JSON as {field id: ReadField}; None when it is not a JSON object. Missing or non-string entries become ''."""
     body = _FENCE.sub("", text.strip())
@@ -159,7 +188,9 @@ def parse_reply(text: str, ids: list[str]) -> Optional[dict[str, ReadField]]:
         try:
             data = json.loads(body[start:end + 1])
         except ValueError:
-            return None
+            data = _parse_lines(body[start:end + 1])
+            if data is None:
+                return None
     if not isinstance(data, dict):
         return None
     out: dict[str, ReadField] = {}

@@ -14,3 +14,12 @@ tests/fixtures/
 # Everything under data/ is local working material: real documents, labels, reader profiles made from them, trained adapters, GPU results.
 # None of it belongs in a build context (the reader profiles are bind-mounted at run time, see docker-compose.yml).
 data/
+
+# database dumps, secrets and local tool folders
+backups/
+.env
+.env.*
+*.pem
+*.key
+.agents/
+.taste-skill/

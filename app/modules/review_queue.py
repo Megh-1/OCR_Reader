@@ -17,10 +17,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
 from app.db import SessionLocal
+from app.modules import audit
+from app.modules.auth import Principal, caller
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
@@ -106,7 +108,7 @@ def enqueue_new_template_needed(attempted_type_hint: Optional[str], rejection_re
 VALUE_ENTRY_TYPES = ("field_review", "spot_check")  # entries a person resolves by confirming a value
 
 
-def resolve_field_review(queue_id: int, confirmed_value: str) -> None:
+def resolve_field_review(queue_id: int, confirmed_value: str, actor: str = audit.SYSTEM) -> None:
     """Resolves a field_review OR a spot_check entry: both are settled by confirming (or correcting)
     the field's value, and both write that value into the extraction result."""
     with SessionLocal() as session:
@@ -117,11 +119,11 @@ def resolve_field_review(queue_id: int, confirmed_value: str) -> None:
             raise ReviewTypeMismatchError(
                 f"queue id {queue_id} is entry_type={row.entry_type!r}, not one of {VALUE_ENTRY_TYPES}"
             )
-        apply_confirmed_value(session, row, confirmed_value, via="single")
+        apply_confirmed_value(session, row, confirmed_value, via="single", actor=actor)
         session.commit()  # one transaction: both writes land together or neither does
 
 
-def apply_confirmed_value(session, row: ReviewQueueRecord, confirmed_value: str, via: str) -> None:
+def apply_confirmed_value(session, row: ReviewQueueRecord, confirmed_value: str, via: str, actor: str = audit.SYSTEM) -> None:
     """The write shared by a person's single resolution and a bulk accept. The caller commits."""
     payload_model = FieldReviewPayload if row.entry_type == "field_review" else SpotCheckPayload
     payload = payload_model.model_validate(row.payload)
@@ -138,6 +140,7 @@ def apply_confirmed_value(session, row: ReviewQueueRecord, confirmed_value: str,
     # SQLAlchemy detects the JSONB column actually changed.
     updated_fields = dict(result_row.fields)
     updated_field = dict(updated_fields[payload.field_id])
+    previous_value = updated_field["value"]
     updated_field["value"] = confirmed_value
     updated_field["needs_review"] = False
     updated_field["verified_by"] = "person" if via == "single" else "bulk"
@@ -161,9 +164,13 @@ def apply_confirmed_value(session, row: ReviewQueueRecord, confirmed_value: str,
     row.resolved_at = datetime.now(timezone.utc)
     resolution_model = FieldReviewResolution if row.entry_type == "field_review" else SpotCheckResolution
     row.resolution = resolution_model(confirmed_value=confirmed_value, via=via).model_dump(mode="json")
+    audit.record(
+        session, "field.corrected" if confirmed_value != previous_value else "field.confirmed", actor, result_id=result_row.id,
+        field_id=payload.field_id, previous=previous_value, new=confirmed_value, via=via, queue_id=row.id,
+    )
 
 
-def resolve_new_template_needed(queue_id: int, created_template_id: str) -> None:
+def resolve_new_template_needed(queue_id: int, created_template_id: str, actor: str = audit.SYSTEM) -> None:
     with SessionLocal() as session:
         row = session.get(ReviewQueueRecord, queue_id)
         if row is None:
@@ -180,6 +187,7 @@ def resolve_new_template_needed(queue_id: int, created_template_id: str) -> None
         row.status = "resolved"
         row.resolved_at = datetime.now(timezone.utc)
         row.resolution = NewTemplateNeededResolution(created_template_id=created_template_id).model_dump(mode="json")
+        audit.record(session, "review.template_linked", actor, queue_id=row.id, template_id=created_template_id)
 
         session.commit()
 
@@ -272,7 +280,7 @@ def list_review_queue(status: Optional[str] = "pending", entry_type: Optional[st
 
 
 @router.patch("/review/{queue_id}")
-def patch_review(queue_id: int, body: ReviewResolutionRequest) -> dict:
+def patch_review(queue_id: int, body: ReviewResolutionRequest, principal: Principal = Depends(caller)) -> dict:
     with SessionLocal() as session:
         row = session.get(ReviewQueueRecord, queue_id)
     if row is None:
@@ -284,13 +292,13 @@ def patch_review(queue_id: int, body: ReviewResolutionRequest) -> dict:
                 raise HTTPException(
                     status_code=422, detail=f"confirmed_value is required to resolve a {row.entry_type} entry"
                 )
-            resolve_field_review(queue_id, body.confirmed_value)
+            resolve_field_review(queue_id, body.confirmed_value, actor=principal.owner)
         elif row.entry_type == "new_template_needed":
             if body.created_template_id is None:
                 raise HTTPException(
                     status_code=422, detail="created_template_id is required to resolve a new_template_needed entry"
                 )
-            resolve_new_template_needed(queue_id, body.created_template_id)
+            resolve_new_template_needed(queue_id, body.created_template_id, actor=principal.owner)
         else:
             raise HTTPException(status_code=500, detail=f"unrecognized entry_type {row.entry_type!r}")
     except ReviewEntryNotFoundError as exc:

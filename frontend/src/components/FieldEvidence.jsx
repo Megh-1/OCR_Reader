@@ -61,11 +61,13 @@ export function FieldEvidence({ resultId, fieldId, tier, evidence: given, full =
   }
 
   const located = evidence.status === 'located';
+  const grew = (evidence.flags ?? []).some((f) => f.startsWith('overflow') || f === 'ai_extended');
   return (
     <div className="flex flex-col gap-2" data-testid="field-evidence" data-status={evidence.status}>
       <div className="overflow-hidden rounded-sm border border-border bg-white">
-        <FieldCrop src={resultImageUrl(resultId)} boxes={evidence.boxes} tier={tier} minFrac={located ? AROUND_WORDS : undefined} />
+        <FieldCrop src={resultImageUrl(resultId)} boxes={evidence.boxes} tier={tier} minFrac={located ? AROUND_WORDS : undefined} drawnBox={grew ? evidence.drawn_box : undefined} />
       </div>
+      <EvidenceNotes evidence={evidence} grew={grew} />
       {full && (
         <>
           <div className="flex flex-wrap items-end gap-3">
@@ -80,5 +82,20 @@ export function FieldEvidence({ resultId, fieldId, tier, evidence: given, full =
         </>
       )}
     </div>
+  );
+}
+
+const SOURCE = { label: 'Tied to its field by its printed label', template_box: 'Tied to its field by its template box' };
+
+/** How the value was tied to its field, whether it was read past its drawn box, and whether two boxes reached the same words. */
+function EvidenceNotes({ evidence, grew }) {
+  const contested = (evidence.flags ?? []).includes('contested');
+  if (!grew && !contested && !evidence.association_source) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-secondary" data-testid="evidence-notes">
+      {evidence.association_source && <span>{SOURCE[evidence.association_source] ?? evidence.association_source}</span>}
+      {grew && <span className="text-warning">Read past its drawn box (shaded)</span>}
+      {contested && <span className="font-medium text-danger">Contested: another box reaches the same words</span>}
+    </p>
   );
 }

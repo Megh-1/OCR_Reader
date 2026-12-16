@@ -455,3 +455,12 @@ The v1 API and the JSON export are unchanged (decided: Results only). Approval i
   dashes), the words read past the drawn box (amber) and words two boxes both reach (red), and lists what each field reads.
 * Checked in the browser on a synthetic demo_50 page at 200 dpi with the `air_waybill_bkk` boxes: 17 of 31 boxed fields read, 2 contested.
   The page-wide Tesseract read misses small print, as Stage 3 found for scans; a 120 dpi sample read far less.
+
+## Stage 8: Review screen
+
+When the template scan ran, each result stores every field's region in `page_meta.template_scan` (drawn box, grown box, flags; from the
+page-first tiers, or from the template reader for a page read by it alone). The review evidence then highlights the region the value was read
+from - the grown box, not the drawn one - and gives the drawn box, the flags and the association source beside it. Review shades the part of
+the grown region outside the drawn box, outlines the drawn box, and says "Read past its drawn box", "Contested" and whether the value was tied
+to its field by its printed label or by its template box. With `TEMPLATE_ASSIGN=crop` nothing is stored and the evidence is as before.
+Checked in the browser on a synthetic page whose shipper address grew past its box.

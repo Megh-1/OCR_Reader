@@ -12,8 +12,9 @@ const token = (name) => getComputedStyle(document.documentElement).getPropertyVa
  * default positions). `minFrac` = [width, height] of the page the crop shows at least, so tight word boxes keep their surroundings.
  * `mode="page"` draws the whole page instead, as a locator for where the field sits.
  */
-export function FieldCrop({ src, boxes, tier, mode = 'crop', className, contextFrac = 0.35, minFrac }) {
-  const key = JSON.stringify([boxes, minFrac]); // redraw when the boxes change, not on every render
+export function FieldCrop({ src, boxes, tier, mode = 'crop', className, contextFrac = 0.35, minFrac, drawnBox }) {
+  // `drawnBox`: the template box as drawn, when the highlighted box is the region the template scan grew it to - the part outside it is shaded
+  const key = JSON.stringify([boxes, minFrac, drawnBox]); // redraw when the boxes change, not on every render
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const [img, setImg] = useState(null);
@@ -80,6 +81,25 @@ export function FieldCrop({ src, boxes, tier, mode = 'crop', className, contextF
       ctx.fillStyle = 'rgba(17,24,39,0.45)';
       ctx.fillRect(0, 0, cssW, cssH);
       for (const box of boxes) ctx.drawImage(img, box[0] * W, box[1] * H, (box[2] - box[0]) * W, (box[3] - box[1]) * H, ...onCanvas(box));
+    }
+    if (drawnBox?.length === 4 && boxes.length === 1) {
+      // the overflow: what the field read outside the box that was drawn for it
+      const [gx, gy, gw, gh] = onCanvas(boxes[0]);
+      const [dx, dy, dw, dh] = onCanvas(drawnBox);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(gx, gy, gw, gh);
+      ctx.clip(); // only the grown region is shaded ...
+      ctx.beginPath();
+      ctx.rect(gx, gy, gw, gh);
+      ctx.rect(dx, dy, dw, dh); // ... less the drawn box: what was read outside it
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+      ctx.fill('evenodd');
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(17, 24, 39, 0.55)';
+      ctx.strokeRect(dx, dy, dw, dh);
+      ctx.restore();
     }
     ctx.lineWidth = mode === 'page' ? 1.5 : 2;
     const gap = mode === 'page' ? 0 : 3; // keep the outline clear of the glyphs: a word box hugs them

@@ -228,6 +228,22 @@ def extract_page_fields(
     )
 
 
+def _scan_regions(extraction: PageExtraction, page_first) -> dict:
+    """Each field's template-scan region (drawn box, grown box, box_assign's flags) for the review evidence: from the page-first tiers when
+    the page engines read the page, else from the template reader. Empty when the template scan did not run (TEMPLATE_ASSIGN=crop)."""
+    regions = {}
+    if page_first is not None:
+        for fid, t in page_first.tiers.items():
+            if t.template_box and t.template_box.get("grown_box"):
+                regions[fid] = {"drawn_box": t.template_box["drawn_box"], "grown_box": t.template_box["grown_box"], "flags": t.template_box["flags"]}
+        return regions
+    for fid, e in extraction.fields.items():
+        a = getattr(e, "assignment", None)
+        if a and a.get("grown_box") and a.get("source") == "page_words":
+            regions[fid] = {"drawn_box": a["drawn_box"], "grown_box": a["grown_box"], "flags": a["flags"]}
+    return regions
+
+
 def _scan(template: TemplateOut, image_bytes: bytes, text_layer: Optional[TextLayer], alignment: Optional[Alignment], shifts=None):
     """The page's template scan when TEMPLATE_ASSIGN=grow (else None). Never stops the page: without it the boxes are simply not compared."""
     if not config.template_grows(text_layer=text_layer is not None):
@@ -437,6 +453,9 @@ def process_page(
         page_meta["field_boxes"] = field_boxes
     if hint is not None:
         page_meta["template_hint"] = hint
+    scan_regions = _scan_regions(extraction, page_first)
+    if scan_regions:
+        page_meta["template_scan"] = scan_regions
     result_id = persist_result(
         compiled,
         page_image=review_image,

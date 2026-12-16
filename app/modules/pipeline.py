@@ -27,7 +27,7 @@ from app.models.text_layer import TextLayer
 from app.modules.alignment import Alignment, align_page
 from app.modules.auth import Principal, caller
 from app.modules import layer_registration
-from app.modules.field_extraction import FieldExtractionResult, _fields_on_page, extract_fields, extract_fields_from_text_layer
+from app.modules.field_extraction import FieldExtractionResult, _fields_on_page, extract_fields, extract_fields_from_text_layer, template_scan
 from app.modules.ingestion import IngestionError, IngestionMetadata, extract_text_layers, ingest_file
 from app.modules.output_compiler import compile_output, make_original_record, make_review_render, persist_result
 from app.modules.preprocessing import ProcessedImage, preprocess_image
@@ -108,6 +108,7 @@ class PageExtraction:
     engine: Optional[str] = None  # the registry engine whose model read the page (reader == "vlm")
     force_review: bool = False  # engine selection is in cold-start mode for this template: nothing on the page may reach auto
     registered: frozenset = frozenset()  # fields read through a text-layer registration shift: at most a spot check
+    scan: object = None  # box_assign.TemplateScan of the page (TEMPLATE_ASSIGN=grow), for the page-first readers to compare with
     field_boxes: dict = dc_field(default_factory=dict)  # field id -> the box it was read from, on review_image_bytes (the review evidence)
 
 
@@ -193,6 +194,7 @@ def extract_page_fields(
             force_review=forced,
             registered=frozenset(shifts),
             field_boxes=_field_boxes(template, alignment, shifts),
+            scan=_scan(template, generic.field_image_bytes, text_layer, alignment, shifts),
         )
     reader = "ocr"
     if vlm.enabled(template):
@@ -222,7 +224,19 @@ def extract_page_fields(
         reader=reader,
         force_review=forced,
         field_boxes=_field_boxes(template, alignment),
+        scan=_scan(template, processed.field_image_bytes, None, alignment),
     )
+
+
+def _scan(template: TemplateOut, image_bytes: bytes, text_layer: Optional[TextLayer], alignment: Optional[Alignment], shifts=None):
+    """The page's template scan when TEMPLATE_ASSIGN=grow (else None). Never stops the page: without it the boxes are simply not compared."""
+    if not config.template_grows(text_layer=text_layer is not None):
+        return None
+    try:
+        return template_scan(template, image_bytes, text_layer, alignment, shifts)
+    except Exception:  # noqa: BLE001
+        log.exception("template %s: the template scan failed; the page-first readers are not compared with its boxes", template.template_id)
+        return None
 
 
 def _original_record(original_page: bytes) -> Optional[dict]:

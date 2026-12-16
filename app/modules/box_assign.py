@@ -257,3 +257,93 @@ def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]
             confidences=[words[i].conf for i in chosen],
         )
     return out
+
+
+# ------------------------------------------------------------------------------------------------ the scan, for the page-first readers
+
+
+@dataclass
+class TemplateScan:
+    """A matched template's assignment of one page, kept for comparing the page engines' values with the boxes (page_tiers)."""
+
+    layer: PageLayer
+    assignments: dict[str, Assignment]
+    captions: frozenset[int]
+    anchors_passed: bool  # the template's anchors were found on this page (type identification confirmed it)
+    aligned: bool  # the alignment returned a fit
+    registered: frozenset[str] = frozenset()  # fields read through a text-layer registration shift
+
+    def text(self, field_id: str) -> str:
+        a = self.assignments.get(field_id)
+        return a.value if a else ""
+
+    def contested(self, field_id: str) -> bool:
+        a = self.assignments.get(field_id)
+        return a is not None and "contested" in a.flags
+
+    def extend_to(self, field_id: str, target: str, prefix_key, same) -> Optional[Assignment]:
+        """The field's region extended over the words that directly continue it - the rest of its line, then the following segments of its
+        column block (or, failing that, the words before it on its line) - until its text equals `target` by `same(text, target)`.
+        `prefix_key(text)` normalises for the prefix test: a word is added only while the text so far is still a prefix of the target.
+        Stops at another field's word, a caption, or any word that does not continue the target: it never jumps over words. None when
+        no such extension makes the two equal."""
+        a = self.assignments.get(field_id)
+        if a is None or not a.words or "contested" in a.flags:
+            return None
+        layer, words = self.layer, self.layer.words
+        taken = {i for fid, other in self.assignments.items() if fid != field_id for i in other.words}
+        want = prefix_key(target)
+
+        def text_of(idx):
+            return " ".join(words[i].text for i in idx)
+
+        def stop(i):
+            return i in taken or i in self.captions
+
+        if same(text_of(a.words), target):  # the region already reads the target
+            return a
+
+        after: list[int] = []
+        last = a.words[-1]
+        line = layer.lines[layer.line_of[last]]
+        after += line[line.index(last) + 1:]
+        seg = layer.segment_of[last]
+        block = layer.blocks[layer.block_of[seg]]
+        for s in block[block.index(seg) + 1:]:
+            after += layer.segments[s]
+        current = list(a.words)
+        for i in after:
+            if stop(i):
+                break
+            trial = current + [i]
+            if not want.startswith(prefix_key(text_of(trial))):
+                break
+            current = trial
+            if same(text_of(current), target):
+                return self._extended(a, current)
+        first = a.words[0]
+        line = layer.lines[layer.line_of[first]]
+        current = list(a.words)
+        for i in reversed(line[: line.index(first)]):
+            if stop(i):
+                break
+            trial = [i] + current
+            if not want.endswith(prefix_key(text_of(trial))):
+                break
+            current = trial
+            if same(text_of(current), target):
+                return self._extended(a, current)
+        return None
+
+    def _extended(self, a: Assignment, idx: list[int]) -> Assignment:
+        words = self.layer.words
+        flags = set(a.flags) | {"ai_extended"}
+        return Assignment(field_id=a.field_id, value=" ".join(words[i].text for i in idx), words=list(idx), word_boxes=[words[i].box for i in idx],
+                          drawn_box=a.drawn_box, grown_box=_span([words[i].box for i in idx]), flags=flags, source=a.source,
+                          confidences=[words[i].conf for i in idx])
+
+
+def scan(layer: PageLayer, fields: Sequence, *, anchors_passed: bool, aligned: bool, registered: frozenset[str] = frozenset()) -> TemplateScan:
+    captions = caption_words(layer, [f for f in fields if f.from_field is None])
+    return TemplateScan(layer=layer, assignments=assign(layer, fields, captions), captions=captions, anchors_passed=anchors_passed,
+                        aligned=aligned, registered=registered)

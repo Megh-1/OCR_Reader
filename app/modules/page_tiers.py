@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field as dc_field
 from typing import Mapping, Optional
 
+from app import config
 from app.modules import eligibility, validators
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import Association, PageLayout
@@ -41,6 +42,8 @@ class TieredField:
     tier: str
     reasons: list[str] = dc_field(default_factory=list)
     association: Optional[Association] = None  # None: not assessed (blank value, or no page layout was given)
+    # The template scan's region for this field (TEMPLATE_COMBINE): drawn and grown box, its words' boxes and box_assign's flags.
+    template_box: Optional[dict] = None
 
     @property
     def field_associated(self) -> Optional[bool]:
@@ -49,11 +52,12 @@ class TieredField:
 
 def tier_fields(
     template, primary: Mapping[str, tuple[str, str]], primary_engine: str, others: Mapping[str, Mapping[str, str]], page: PageText,
-    layout: Optional[PageLayout] = None, boxes: Optional[Mapping[str, list]] = None,
+    layout: Optional[PageLayout] = None, boxes: Optional[Mapping[str, list]] = None, scan=None, template_reader: Optional[str] = None,
 ) -> dict[str, TieredField]:
     """`primary`: {field id: (value, source_text)}; `others`: {engine name: {field id: value}} for the second readers (page engines and/or a
     crop engine). `template` is anything with .fields and .checks (a TemplateOut or the seed's TemplateIn). `layout` is the page's words with
-    their headings (without it nothing can be auto); `boxes` the matched template's field boxes on the same image."""
+    their headings (without it nothing can be auto); `boxes` the matched template's field boxes on the same image. `scan` is the matched
+    template's box_assign.TemplateScan of the page and `template_reader` the name its read has in `others` (TEMPLATE_COMBINE, config.py)."""
     extractions = {
         f.id: FieldExtractionResult(field_id=f.id, raw_text=primary.get(f.id, ("", ""))[0], word_confidences=[], aggregate_confidence=100.0, psm_used=0, source="page")
         for f in template.fields
@@ -62,11 +66,39 @@ def tier_fields(
     rule_findings = {fid: r.reasons for fid, r in summary.flagged.items()}
     check_confirmed = eligibility.confirmed_by_checks(summary.checks, rule_findings)
     out: dict[str, TieredField] = {}
+    use_scan = scan is not None and config.TEMPLATE_COMBINE and template_reader is not None and template_reader in others
+    template_findings: dict[str, list[str]] = {}
+    if use_scan:
+        others = {name: dict(vals) for name, vals in others.items()}  # an extended box replaces the template reader's value
+        # The field's own rules on what the template read: a box that read a caption or a neighbour's text fails them and never overrules
+        template_findings = {fid: r.reasons for fid, r in validate_fields(template, {
+            f.id: FieldExtractionResult(field_id=f.id, raw_text=others[template_reader].get(f.id, ""), word_confidences=[], aggregate_confidence=100.0,
+                                        psm_used=0, source="page") for f in template.fields}).flagged.items()}
     for f in template.fields:
         value, source = primary.get(f.id, ("", ""))
         grounded = bool(value.strip()) and page.grounded(value)
         # Same value: the scorer's comparison, or the same after normalising formatting for this kind of value (validators.comparable).
         kind = validators.comparison_kind(getattr(f, "validator", None), f.id in NUMERIC_FIELDS)
+
+        def equal(a: str, b: str, fid=f.id, kind=kind) -> bool:
+            return values_agree(fid, a, b) or validators.same_after_normalising(kind, a, b)
+
+        in_box, text_wins, region = False, None, None
+        if use_scan and f.id in scan.assignments:
+            region = scan.assignments[f.id]
+            box_text = others[template_reader].get(f.id, "") or ""
+            if value.strip() and box_text.strip() and not equal(box_text, value) and getattr(f, "from_field", None) is None:
+                def key(t: str) -> str:
+                    return validators.comparable("text", t).replace(" ", "")
+                if len(key(value)) > len(key(box_text)):  # the engine read more: the box's region may continue on the page
+                    extended = scan.extend_to(f.id, value, key, equal)
+                    if extended is not None:
+                        region, box_text = extended, extended.value
+                        others[template_reader][f.id] = extended.value
+            in_box = bool(value.strip()) and not scan.contested(f.id) and equal(box_text, value)
+            if (scan.layer.source == "text_layer" and box_text.strip() and value.strip() and not equal(box_text, value)
+                    and not scan.contested(f.id) and not template_findings.get(f.id)):
+                text_wins = box_text  # the printed characters of a text layer are kept; disagreeing is never auto
         same = [
             name for name, vals in others.items()
             if value.strip() and (values_agree(f.id, vals.get(f.id, ""), value) or validators.same_after_normalising(kind, vals.get(f.id, ""), value))
@@ -95,8 +127,16 @@ def tier_fields(
             tier = "spot_check"
         else:
             tier = "auto"
+        if text_wins is not None:
+            value, tier = text_wins, "review"
+            grounded = page.grounded(value)
+            reasons = [*dict.fromkeys([*rules, "template_text_disagrees"])]
+        template_box = None
+        if region is not None:
+            template_box = {"drawn_box": list(region.drawn_box), "grown_box": list(region.grown_box) if region.grown_box else None,
+                            "word_boxes": [list(b) for b in region.word_boxes], "flags": sorted(region.flags), "in_box": in_box}
         out[f.id] = TieredField(
             field_id=f.id, value=value, source_text=source, engines=[primary_engine, *same], grounded=grounded, agreed=agreed, tier=tier,
-            reasons=reasons, association=association,
+            reasons=reasons, association=association, template_box=template_box,
         )
     return out

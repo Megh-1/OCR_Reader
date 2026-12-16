@@ -343,6 +343,12 @@ def template_grows(text_layer: bool) -> bool:
 GROW_MAX_GAP: float = float(os.environ.get("GROW_MAX_GAP", "2.0"))
 GROW_MAX_X: float = float(os.environ.get("GROW_MAX_X", "0.15"))
 GROW_MAX_LINES: int = int(os.environ.get("GROW_MAX_LINES", "6"))
+# Page scan + template scan on a matched, aligned page in page_first mode (app/modules/page_tiers.py), needing the template scan
+# (TEMPLATE_ASSIGN grow or grow_digital): TEMPLATE_COMBINE compares each page engine's value with the text the template scan assigned to the
+# field's box, extends the box's region over the words that directly continue it when the engine's value is longer, and - on a text-layer
+# page - keeps the printed text-layer characters as the value (sent to review) when they disagree with the engines and pass the field's own
+# rules. Off until measured (docs/template-extraction.md).
+TEMPLATE_COMBINE: bool = os.environ.get("TEMPLATE_COMBINE", "0") == "1"
 
 # Embedded text is the document's own characters, so there is no recognition
 # uncertainty to report and Module 7's confidence gate is satisfied by

@@ -526,3 +526,17 @@ def extract_fields(
         results = pool.map(lambda field: extract_field(image, field), to_read)
         read = {result.field_id: result for result in results}
     return _apply_field_options(fields, read)
+
+
+def template_scan(template: TemplateOut, image_bytes: bytes | None, text_layer: TextLayer | None, alignment: Alignment | None,
+                  shifts: dict[str, tuple[float, float]] | None = None):
+    """The template scan of one page (box_assign.TemplateScan): its word layer and every field's assignment, with the boxes moved by the
+    alignment and a text layer's registration shifts - the same boxes the template reader read. For the page-first readers to compare
+    their values with (page_tiers). The template's anchors passed: this is only called for a template identification confirmed."""
+    from app.modules import box_assign, page_layer
+
+    fields = _fields_on_page(template, alignment)
+    if shifts:
+        fields = [f.model_copy(update={"bbox": layer_registration.shifted(f.bbox, shifts[f.id])}) if f.id in shifts else f for f in fields]
+    layer = page_layer.build(image_bytes, text_layer, image_rulings=image_bytes is not None)
+    return box_assign.scan(layer, fields, anchors_passed=True, aligned=alignment is not None, registered=frozenset(shifts or {}))

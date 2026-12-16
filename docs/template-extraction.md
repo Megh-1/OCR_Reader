@@ -305,3 +305,56 @@ dev, per field, right (digital of 4 / scan of 4):
 | total_prepaid | 3 | 3 | 1 | 2 |
 | executed_date | 4 | 4 | 0 | 2 |
 | executed_place | 4 | 4 | 3 | 3 |
+
+## Stage 4: page scan + template scan (`TEMPLATE_COMBINE`)
+
+On a page a template matched, in page_first mode, the template reader's page scan (`box_assign.TemplateScan`, built by
+`field_extraction.template_scan` from the same cached words) is passed to the tier step with the page engines' values. With
+`TEMPLATE_COMBINE`:
+
+* each engine value is compared with the text the template scan assigned to the field, after the type-aware normalisation used for reader
+  agreement; the field is "in the box" when they are equal and the field is not contested;
+* when the engine read more than the box holds, the box's region is extended over the words that directly continue it (the rest of its
+  line, then the next lines of its column block, or the words before it on its line), word by word, while the text stays a prefix of the
+  engine's value, never past another field's word or a caption; equal at the end, the extended text becomes the template reader's value;
+* on a text-layer page, when the box's printed text disagrees with the engines, the printed text is kept as the value and the field goes to
+  review (`template_text_disagrees`) - but only when that text passes the field's own format rules and validator and its box is not
+  contested. Without that condition a page whose boxes sit on the printed captions (dev document 10) overruled correct engine values with
+  "Gross", "Total" or "No. of Pieces" (8 values lost from auto); with it, it does not.
+
+Dev replay (Qwen3-VL + GLM-OCR + the template reader, run in-process: `scripts/eval_configs.py --template-scan`; with crop and both switches
+off it reproduces the Stage 0 baseline exactly):
+
+| dev replay | right | auto | wrong at auto |
+|---|---|---|---|
+| Stage 0 baseline (crop) | 228 | 85 | 0 |
+| grow, switches off | 228 | 86 | 0 |
+| grow + TEMPLATE_COMBINE | **234** | 86 | 0 |
+
+Gate: wrong at auto stays 0. The 6 more right values are digital fields where the engines misread and the text layer's characters are now
+the value (they go to review, so auto does not change).
+
+Crop -> grow (switches off), per field where something changed:
+
+| field | digital auto / wrong, crop | grow | scan auto / wrong, crop | grow |
+|---|---|---|---|---|
+| shipper_address | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| consignee_name | 4 / 0 | 4 / 0 | 1 / 0 | 0 / 0 |
+| agent_name | 2 / 0 | 2 / 0 | 2 / 0 | 3 / 0 |
+| **all** | 67 / 0 | 68 / 0 | 18 / 0 | 18 / 0 |
+
+right: crop digital 119, scan 109; grow digital 119, scan 109
+
+grow -> grow + TEMPLATE_COMBINE:
+
+| field | digital auto / wrong, grow | grow_combine | scan auto / wrong, grow | grow_combine |
+|---|---|---|---|---|
+| consignee_address | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| agent_name | 2 / 0 | 2 / 0 | 3 / 0 | 3 / 0 |
+| destination_code | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| accounting_information | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| rate_class | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| prepaid_weight_charge | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| **all** | 68 / 0 | 68 / 0 | 18 / 0 | 18 / 0 |
+
+right: grow digital 119, scan 109; grow_combine digital 125, scan 109

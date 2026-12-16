@@ -464,3 +464,199 @@ from - the grown box, not the drawn one - and gives the drawn box, the flags and
 the grown region outside the drawn box, outlines the drawn box, and says "Read past its drawn box", "Contested" and whether the value was tied
 to its field by its printed label or by its template box. With `TEMPLATE_ASSIGN=crop` nothing is stored and the evidence is as before.
 Checked in the browser on a synthetic page whose shipper address grew past its box.
+
+## Stage 9: final measurement (commit aebc4d6)
+
+A last fix came out of timing this stage: on scans, broken and doubled rulings let a "cell" enclose half the page, so growth and the 3x
+re-read could take a whole block of the form as one value. A ruled cell now counts only when it is close to its box
+(`box_assign.plausible_cell`). Every number below is measured on that commit; the sections above keep the numbers of their own commits.
+
+### (a) Template reader alone, crop vs grow
+
+| | crop | grow | grow_digital (composed: grow on digital, crop elsewhere) |
+|---|---|---|---|
+| demo_50 digital, right of 792 | 608 | 619 | 619 |
+| demo_50 scan, right of 594 | 92 | 90 | 92 |
+| demo_50 photo, right of 264 | 16 | 10 | 16 |
+| demo_50 all, right of 1650 | 716 | 719 | **727** |
+| dev digital, right of 132 | 110 | 111 | 111 |
+| dev scan, right of 132 | 28 | 24 | 28 |
+| wrong at auto (one reader is never auto) | 0 | 0 | 0 |
+
+| field | digital crop | digital grow | scan crop | scan grow | photo crop | photo grow |
+|---|---|---|---|---|---|---|
+| accounting_information | 11 | 10 | 4 | 3 | 1 | 1 |
+| agent_iata_code | 10 | 11 | 3 | 3 | 1 | 0 |
+| agent_name | 16 | 18 | 4 | 4 | 0 | 0 |
+| airport_of_departure | 17 | 16 | 2 | 3 | 1 | 1 |
+| airport_of_destination | 17 | 23 | 0 | 1 | 1 | 1 |
+| awb_number | 23 | 23 | 6 | 8 | 2 | 2 |
+| carrier | 22 | 22 | 9 | 8 | 2 | 1 |
+| chargeable_weight | 23 | 23 | 3 | 3 | 0 | 0 |
+| charges_code | 22 | 20 | 2 | 3 | 1 | 0 |
+| consignee_address | 5 | 7 | 0 | 0 | 0 | 0 |
+| consignee_name | 7 | 7 | 1 | 2 | 0 | 0 |
+| currency | 20 | 22 | 1 | 3 | 0 | 0 |
+| declared_value_carriage | 20 | 22 | 1 | 1 | 1 | 0 |
+| declared_value_customs | 20 | 23 | 1 | 2 | 0 | 0 |
+| destination_code | 22 | 23 | 2 | 1 | 1 | 0 |
+| executed_date | 18 | 20 | 3 | 2 | 2 | 1 |
+| executed_place | 20 | 19 | 3 | 2 | 2 | 2 |
+| first_carrier_code | 20 | 20 | 3 | 2 | 1 | 1 |
+| flight_date | 23 | 22 | 0 | 1 | 0 | 0 |
+| gross_weight | 22 | 16 | 1 | 0 | 0 | 0 |
+| hs_code | 23 | 24 | 11 | 5 | 0 | 0 |
+| invoice_reference | 20 | 23 | 11 | 9 | 0 | 0 |
+| nature_of_goods | 24 | 24 | 8 | 6 | 0 | 0 |
+| pieces_rcp | 23 | 19 | 1 | 1 | 0 | 0 |
+| prepaid_weight_charge | 23 | 23 | 0 | 3 | 0 | 0 |
+| rate_charge | 24 | 24 | 2 | 1 | 0 | 0 |
+| rate_class | 22 | 21 | 1 | 1 | 0 | 0 |
+| shipper_address | 7 | 9 | 0 | 1 | 0 | 0 |
+| shipper_name | 9 | 9 | 1 | 2 | 0 | 0 |
+| total_charge | 24 | 24 | 1 | 2 | 0 | 0 |
+| total_other_charges_agent | 18 | 18 | 2 | 1 | 0 | 0 |
+| total_other_charges_carrier | 18 | 18 | 3 | 3 | 0 | 0 |
+| total_prepaid | 15 | 16 | 2 | 3 | 0 | 0 |
+
+Dev (8 documents; right of 4 per kind):
+
+| field | digital crop | digital grow | scan crop | scan grow |
+|---|---|---|---|---|
+| awb_number | 3 | 3 | 1 | 2 |
+| carrier | 3 | 3 | 2 | 2 |
+| shipper_name | 4 | 4 | 0 | 0 |
+| shipper_address | 3 | 4 | 0 | 0 |
+| consignee_name | 4 | 4 | 1 | 0 |
+| consignee_address | 4 | 4 | 0 | 0 |
+| agent_name | 4 | 4 | 2 | 3 |
+| agent_iata_code | 4 | 4 | 0 | 0 |
+| airport_of_departure | 4 | 4 | 0 | 0 |
+| airport_of_destination | 4 | 4 | 2 | 1 |
+| destination_code | 4 | 4 | 1 | 0 |
+| first_carrier_code | 3 | 3 | 0 | 0 |
+| flight_date | 3 | 3 | 1 | 1 |
+| currency | 4 | 4 | 0 | 0 |
+| charges_code | 3 | 3 | 1 | 1 |
+| declared_value_carriage | 3 | 3 | 0 | 0 |
+| declared_value_customs | 3 | 3 | 1 | 0 |
+| accounting_information | 3 | 3 | 0 | 0 |
+| pieces_rcp | 3 | 3 | 0 | 0 |
+| gross_weight | 3 | 3 | 0 | 0 |
+| rate_class | 3 | 3 | 0 | 0 |
+| chargeable_weight | 3 | 3 | 1 | 1 |
+| rate_charge | 3 | 3 | 0 | 0 |
+| total_charge | 3 | 3 | 0 | 0 |
+| nature_of_goods | 3 | 3 | 1 | 0 |
+| hs_code | 3 | 3 | 4 | 1 |
+| invoice_reference | 3 | 3 | 4 | 4 |
+| prepaid_weight_charge | 3 | 3 | 1 | 0 |
+| total_other_charges_agent | 3 | 3 | 1 | 1 |
+| total_other_charges_carrier | 3 | 3 | 0 | 0 |
+| total_prepaid | 3 | 3 | 1 | 2 |
+| executed_date | 4 | 4 | 0 | 2 |
+| executed_place | 4 | 4 | 3 | 3 |
+
+### (b) Full pipeline, dev replay (Qwen3-VL + GLM-OCR + template reader)
+
+| dev replay | digital auto / wrong | scan auto / wrong | all auto / wrong | right |
+|---|---|---|---|---|
+| Stage 0 baseline (crop, switches off) | 67 / 0 | 18 / 0 | 85 / 0 | 228 |
+| grow | 68 / 0 | 18 / 0 | 86 / 0 | 228 |
+| grow + TEMPLATE_COMBINE | 68 / 0 | 18 / 0 | 86 / 0 | 234 |
+| grow + TEMPLATE_COMBINE + TEMPLATE_BOX_ASSOCIATION | 83 / 0 | 20 / 0 | **103 / 0** | 234 |
+| grow_digital + TEMPLATE_COMBINE + TEMPLATE_BOX_ASSOCIATION | 83 / 0 | 18 / 0 | **101 / 0** | 234 |
+
+No photographs in the dev split. **demo_50 is not measured for the full pipeline**: there are no saved Qwen3-VL / GLM-OCR reads for it and no
+GPU here (Stage 0), so its page_first runs would be the template reader capped at spot check.
+
+Baseline -> grow + both switches, per field where something changed:
+
+| field | digital auto / wrong, crop | grow_combine_assoc2 | scan auto / wrong, crop | grow_combine_assoc2 |
+|---|---|---|---|---|
+| awb_number | 0 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| carrier | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| shipper_address | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| consignee_name | 4 / 0 | 4 / 0 | 1 / 0 | 0 / 0 |
+| consignee_address | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| agent_name | 2 / 0 | 2 / 0 | 2 / 0 | 3 / 0 |
+| airport_of_destination | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| destination_code | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| flight_date | 2 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| declared_value_carriage | 2 / 0 | 3 / 0 | 0 / 0 | 0 / 0 |
+| declared_value_customs | 3 / 0 | 4 / 0 | 0 / 0 | 0 / 0 |
+| accounting_information | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| rate_class | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| chargeable_weight | 3 / 0 | 4 / 0 | 3 / 0 | 3 / 0 |
+| rate_charge | 3 / 0 | 4 / 0 | 2 / 0 | 2 / 0 |
+| total_charge | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| prepaid_weight_charge | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| total_other_charges_agent | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| total_other_charges_carrier | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| executed_date | 2 / 0 | 2 / 0 | 0 / 0 | 2 / 0 |
+| **all** | 67 / 0 | 83 / 0 | 18 / 0 | 20 / 0 |
+
+right: crop digital 119, scan 109; grow_combine_assoc2 digital 125, scan 109
+
+Baseline -> grow_digital + both switches:
+
+| field | digital auto / wrong, crop | growdig_combine_assoc2 | scan auto / wrong, crop | growdig_combine_assoc2 |
+|---|---|---|---|---|
+| awb_number | 0 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| carrier | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| shipper_address | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| consignee_address | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| agent_name | 2 / 0 | 2 / 0 | 2 / 0 | 2 / 0 |
+| airport_of_destination | 1 / 0 | 2 / 0 | 0 / 0 | 0 / 0 |
+| destination_code | 0 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| flight_date | 2 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| declared_value_carriage | 2 / 0 | 3 / 0 | 0 / 0 | 0 / 0 |
+| declared_value_customs | 3 / 0 | 4 / 0 | 0 / 0 | 0 / 0 |
+| accounting_information | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| rate_class | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| chargeable_weight | 3 / 0 | 4 / 0 | 3 / 0 | 3 / 0 |
+| rate_charge | 3 / 0 | 4 / 0 | 2 / 0 | 2 / 0 |
+| total_charge | 3 / 0 | 4 / 0 | 1 / 0 | 1 / 0 |
+| prepaid_weight_charge | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| total_other_charges_agent | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| total_other_charges_carrier | 1 / 0 | 3 / 0 | 1 / 0 | 1 / 0 |
+| **all** | 67 / 0 | 83 / 0 | 18 / 0 | 18 / 0 |
+
+right: crop digital 119, scan 109; growdig_combine_assoc2 digital 125, scan 109
+
+### (c) Causes on demo_50, template reader alone (`scripts/loop_taxonomy.py`)
+
+| cause | crop: digital / scan / photo / all | grow: digital / scan / photo / all |
+|---|---|---|
+| ID | 0 / 33 / 66 / 99 | 0 / 33 / 66 / 99 |
+| PRE | 0 / 59 / 118 / 177 | 0 / 64 / 124 / 188 |
+| VAL | 103 / 21 / 3 / 127 | 111 / 21 / 3 / 135 |
+| GATE | 505 / 71 / 13 / 589 | 508 / 69 / 7 / 584 |
+| FMT | 2 / 17 / 0 / 19 | 8 / 20 / 0 / 28 |
+| ML | 16 / 5 / 0 / 21 | 20 / 9 / 3 / 32 |
+| LOC | 117 / 184 / 34 / 335 | 109 / 181 / 33 / **323** |
+| REC | 49 / 86 / 7 / 142 | 36 / 80 / 5 / 121 |
+| UNK | 0 / 118 / 23 / 141 | 0 / 117 / 23 / 140 |
+
+LOC falls by 12, not clearly; ML and FMT rise (a grown value is longer, or the page-wide OCR formats it differently).
+
+### (d) Time per document, template reader (in-process, nothing else running)
+
+| seconds, median (mean, max) | crop | grow |
+|---|---|---|
+| digital, 24 pages | 0.07 (0.12, 0.6) | 1.9 (1.3, 2.1) |
+| scan, 17 pages | 8.0 (8.8, 22.4) | 31.6 (30.7, 40.9) |
+| photo, 6 pages | 12.1 (12.8, 17.2) | 43.5 (44.6, 51.6) |
+
+An earlier grow run timed one scan at 10,288 s while four replays and the workers were running at once; it did not recur (slowest scan 41 s).
+grow on a scan costs the page-wide Tesseract read, ruling detection and 3x re-reads of the cells the page words missed.
+
+## Recommendation (defaults unchanged)
+
+* `TEMPLATE_ASSIGN=grow_digital`. Text-layer pages gain (demo_50 digital 608 -> 619 of 792, dev 110 -> 111) for about 2 s per page; scans and
+  photos lose accuracy and four times the time with `grow` (demo_50 scan 92 -> 90, photo 16 -> 10, dev scan 28 -> 24), so they keep crop.
+* `TEMPLATE_COMBINE=1` and `TEMPLATE_BOX_ASSOCIATION=1`, with grow_digital: dev replay 85 -> 101 auto, 0 wrong at auto, 228 -> 234 right.
+  This evidence is 8 documents with labels not yet verified by a second person; before turning them on, repeat the replay with the verified
+  dev labels and measure demo_50 once saved page-engine reads exist.
+* `TEMPLATE_HINT_FALLBACK=1`: it only reads pages that are refused today, and they are marked set aside; no approval rule changes.
+* Keep `grow` (all pages) off.

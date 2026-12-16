@@ -18,3 +18,12 @@ data/
 
 # Phase B Kaggle results: values read from real waybills
 phase_b_*.zip
+
+# Benchmark outputs quote values read from real client waybills. Only the aggregate report already tracked in
+# docs/phase-b-results/ is allowed; anything new there must be reviewed and added on purpose with `git add -f`.
+docs/phase-b-results/*
+phase_b_*/
+**/page_engines/
+**/failures.csv
+**/failures.md
+*.awb-values.*

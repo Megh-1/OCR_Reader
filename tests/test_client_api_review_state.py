@@ -9,10 +9,12 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app import config
 from app.db import SessionLocal
 from app.main import app
+from app.models.batch import BatchDocumentRecord
 from app.models.extraction_result import ExtractionResultRecord
 from app.modules import auth
 from app.modules.client_api import _review_state
@@ -226,3 +228,25 @@ def test_another_clients_awb_is_a_404_on_the_status_and_on_the_final_result(redi
     assert bob.get(f"{API}/{awb_id}").status_code == 404
     assert bob.get(f"{API}/{awb_id}/result", params={"final": "true"}).status_code == 404
     assert bob.get(f"{API}/{awb_id}/result").status_code == 404
+
+
+def test_an_awb_with_no_fields_read_needs_review_not_auto_complete(client, redis_conn, name_template, monkeypatch):
+    awb_id, result_id = read_awb(client, redis_conn, monkeypatch, name_template)
+    with SessionLocal() as session:
+        session.get(ExtractionResultRecord, result_id).fields = {}
+        session.commit()
+    body = client.get(f"{API}/{awb_id}").json()
+    assert (body["status"], body["review_state"], body["review"]["fields"]) == ("awaiting_review", "needs_review", 0)
+    assert client.get(f"{API}/{awb_id}/result", params={"final": "true"}).json()["detail"]["reason_code"] == "review_pending"
+
+
+def test_a_page_no_reader_could_place_needs_review_even_if_the_rest_is_auto(client, redis_conn, name_template, monkeypatch):
+    awb_id, result_id = read_awb(client, redis_conn, monkeypatch, name_template)
+    set_fields(result_id, name=AUTO)
+    with SessionLocal() as session:
+        doc = session.scalars(select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == awb_id)).one()
+        doc.result = {**doc.result, "pages": [*doc.result["pages"], {"page": 2, "extraction_result_id": None}]}
+        session.commit()
+    body = client.get(f"{API}/{awb_id}").json()
+    assert (body["status"], body["review_state"], body["review"]["unrecognised_pages"]) == ("awaiting_review", "needs_review", 1)
+    assert client.get(f"{API}/{awb_id}/result", params={"final": "true"}).status_code == 409

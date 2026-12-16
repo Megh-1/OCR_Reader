@@ -1,6 +1,7 @@
 """The audit trail (app/modules/audit.py): what is recorded, by whom, and that it cannot be edited."""
 
 import logging
+import random
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -13,11 +14,15 @@ from app.models.audit import AuditEventRecord
 from app.models.batch import BatchRecord
 from app.modules import audit, auth
 from app.modules.output_compiler import persist_result
+from app.modules.review_groups import bulk_accept
 from app.modules.review_queue import enqueue_spot_check
 from app.schemas.extraction_result import CompiledResult, FieldResult
 from tests.test_auth import PASSWORD, _auth_on, _signed_in, _user  # noqa: F401 (_auth_on: sign-in is on in this module too)
 from tests.test_batch import redis_conn  # noqa: F401 (a fake queue)
 from tests.test_review_actions import no_other_batches  # noqa: F401 (history is refused while a batch is in flight)
+from tests.test_review_groups import (
+    _result as _grp_result,  # spot_check fields with evidence, so a group accept is allowed
+)
 
 SECRET_BEFORE, SECRET_AFTER = "ZZ-MACHINE-READ-9911", "ZZ-PERSON-TYPED-7722"
 
@@ -147,3 +152,30 @@ def test_only_an_administrator_reads_the_trail():
     admin = _signed_in("admin")
     events = admin.get("/audit", params={"result_id": result_id}).json()
     assert [e["action"] for e in events] == ["approval.decided", "extraction.completed"]
+
+
+def test_each_settled_field_records_whether_a_person_settled_it_alone_or_in_a_group_accept():
+    """
+    review_state counts a group accept as `reviewed`; the trail is where the difference stays visible. One event per field,
+    with via: "single" (one by one on the Review queue), "results_screen" (the Review screen's direct edit) or "bulk".
+    """
+    template_id = f"audit_via_{uuid.uuid4().hex}"
+    grouped = [_grp_result(template_id, {"cur": "USD"}) for _ in range(3)]
+    entries = [enqueue_spot_check(r, "cur", "USD", 80.0, "no_validator") for r in grouped]
+    out = bulk_accept(entries, audit_fraction=0.10, rng=random.Random(1), actor="user:grouper")
+    accepted = {e: r for e, r in zip(entries, grouped) if e in out["accepted"]}
+    assert accepted and out["held_for_audit"]  # 3 entries: one is held back for a person, the rest are accepted
+    for result_id in accepted.values():
+        [event] = _events(result_id=result_id, action="field.confirmed")
+        assert (event.actor, event.details["field_id"], event.details["via"]) == ("user:grouper", "cur", "bulk")
+
+    [held] = out["held_for_audit"]
+    reviewer = _signed_in("reviewer")
+    assert reviewer.patch(f"/review/{held}", json={"confirmed_value": "USD"}).status_code == 200
+    [event] = _events(result_id=grouped[entries.index(held)], action="field.confirmed")
+    assert (event.actor, event.details["via"]) == (_who(reviewer), "single")
+
+    direct = _result()
+    assert reviewer.patch(f"/results/{direct}/fields/f", json={"value": SECRET_BEFORE}).status_code == 200
+    [event] = _events(result_id=direct, action="field.confirmed")
+    assert event.details["via"] == "results_screen"

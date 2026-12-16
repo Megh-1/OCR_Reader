@@ -5,7 +5,8 @@ ruling lines (cell borders). One structure for the template scan (app/modules/bo
 Coordinates are fractions of the upright, processed page - the same space a template's boxes are mapped into by the alignment:
 
 * words - a digital page's own text layer (visible text only: invisible OCR text in render mode 3 is excluded by ingestion, as before), else
-  the page's one cached Tesseract read (locate.page_words_with_confidence, shared with field grounding and the review evidence);
+  the page's one cached Tesseract read (locate.page_words_with_confidence, shared with field grounding and the review evidence), without
+  words that hold no letter or digit or fall under OCR_MIN_WORD_CONF;
 * lines - group_lines from field_extraction (vertical centres within half a word height), each left to right;
 * segments - a line split where the gap between two words is wider than SEGMENT_GAP_CHARS average character widths: the runs of one cell;
 * blocks - segments stacked in one column: each lies at most BLOCK_MAX_GAP_LINES line heights below the previous one and overlaps it
@@ -38,7 +39,8 @@ SEGMENT_GAP_CHARS = 3.0  # a gap wider than this many average character widths e
 BLOCK_MAX_GAP_LINES = 1.5  # how far below the previous segment the next one of a block may start (line heights)
 BLOCK_MIN_OVERLAP = 0.5  # horizontal overlap of two stacked segments, as a share of the narrower one
 RULING_MIN_LENGTH = 0.02  # a stroke shorter than this (page fraction) is not a cell border
-RULING_KERNEL_FRACTION = 1 / 40  # the opening kernel is this share of the page's width (horizontal) or height (vertical)
+RULING_KERNEL_FRACTION = 1 / 40
+OCR_MIN_WORD_CONF = 40.0  # a Tesseract word below this confidence is left out of an OCR page's layer: ruling debris and misreads  # the opening kernel is this share of the page's width (horizontal) or height (vertical)
 
 
 @dataclass(frozen=True)
@@ -177,7 +179,9 @@ def build(image_bytes: Optional[bytes], text_layer: Optional[TextLayer], *, imag
             (layer.rulings_h.append((x0, y0, x1)) if kind == "h" else layer.rulings_v.append((x0, y0, y1)))
     else:
         found = locate.page_words_with_confidence(image_bytes) if image_bytes is not None else ()
-        layer = PageLayer(words=[PageWord(t, tuple(b), c) for t, b, c in found], source="ocr")
+        # Only words with a letter or digit and a usable confidence: a page-wide read turns cell borders into "|", "_" and the like.
+        layer = PageLayer(words=[PageWord(t, tuple(b), c) for t, b, c in found if any(ch.isalnum() for ch in t) and c >= OCR_MIN_WORD_CONF],
+                          source="ocr")
     if image_rulings and image_bytes is not None:
         h, v = detect_rulings(image_bytes)
         layer.rulings_h.extend(h)

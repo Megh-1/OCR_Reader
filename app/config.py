@@ -330,8 +330,14 @@ RULE_ARTIFACT_CHARS: str = r"|_~[]{}/\:;`^" + "\u2014"
 TEXT_LAYER_MIN_WORD_OVERLAP: float = 0.5
 
 # Template scan (app/modules/box_assign.py). TEMPLATE_ASSIGN "crop" reads only inside each drawn box (as before); "grow" assigns the page's
-# words to fields from the boxes and recovers a value that spills out of its box. Off until measured (docs/template-extraction.md).
+# words to fields from the boxes and recovers a value that spills out of its box; "grow_digital" does so on text-layer pages only and keeps
+# crop on scans and photos. Off until measured (docs/template-extraction.md).
 TEMPLATE_ASSIGN: str = os.environ.get("TEMPLATE_ASSIGN", "crop")
+
+
+def template_grows(text_layer: bool) -> bool:
+    """Whether the template scan reads a page: a text-layer page with "grow" or "grow_digital", any other page with "grow" only."""
+    return TEMPLATE_ASSIGN == "grow" or (TEMPLATE_ASSIGN == "grow_digital" and text_layer)
 # Growing along a line stops at a gap wider than GROW_MAX_GAP of the line's median character widths, or GROW_MAX_X (page width) past the
 # box; growing down (multiline fields) takes at most GROW_MAX_LINES more lines.
 GROW_MAX_GAP: float = float(os.environ.get("GROW_MAX_GAP", "2.0"))

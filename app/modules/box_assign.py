@@ -73,14 +73,19 @@ def _span(boxes: Sequence[Box]) -> Box:
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def caption_words(layer: PageLayer, fields: Sequence) -> frozenset[int]:
-    """Indexes of the layer's words that make up a printed caption (a field label, an alias, or another known heading)."""
+def caption_groups(layer: PageLayer, fields: Sequence) -> list[frozenset[int]]:
+    """The printed captions found on the page (a field label, an alias, or another known heading), each as the set of its words' indexes."""
     words = [(w.text, w.box) for w in layer.words]
     if not words:
-        return frozenset()
+        return []
     found = PageLayout(words, fields)
     # PageLayout drops blank words; the layer never holds any, so its indexes are the layer's
-    return found._label_words if len(found.words) == len(words) else frozenset()
+    return [label.words for label in found.labels] if len(found.words) == len(words) else []
+
+
+def caption_words(layer: PageLayer, fields: Sequence) -> frozenset[int]:
+    """Indexes of the layer's words that make up a printed caption."""
+    return frozenset(i for group in caption_groups(layer, fields) for i in group)
 
 
 class _Grower:
@@ -155,7 +160,7 @@ class _Grower:
             kept = [i for i in run if _inside(_centre(words[i].box), limit)]
             if not kept:
                 break
-            got |= self.along(fid, set(kept), limit)
+            got |= set(kept)  # the run under the column only: a lower line does not grow sideways into the next cell
             added += 1
             last_line += 1
         return got
@@ -165,8 +170,13 @@ def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]
     """Field id -> Assignment for every field with a box (derived fields, which read another field's text, are skipped)."""
     words = layer.words
     fields = [f for f in fields if f.from_field is None]
-    captions = caption_words(layer, fields) if captions is None else captions
+    groups = caption_groups(layer, fields)
+    captions = frozenset(i for g in groups for i in g) if captions is None else captions
     boxes = {f.id: tuple(f.bbox) for f in fields}
+
+    def inside_captions(box: Box) -> set[int]:
+        """Caption words a box holds as a whole caption: a value word that merely looks like a caption word is not stripped."""
+        return {i for g in groups if all(_inside(_centre(words[j].box), box) for j in g) for i in g}
 
     # 1. seeds, with a word claimed by two boxes settled now
     raw: dict[str, set[int]] = {}
@@ -188,7 +198,7 @@ def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]
             raw[fid].discard(i)
             if len(holders) != 1:
                 contested[fid].add(i)
-    seeds = {fid: {i for i in s if i not in captions} for fid, s in raw.items()}
+    seeds = {fid: s - inside_captions(boxes[fid]) for fid, s in raw.items()}
 
     grower = _Grower(layer, fields, captions, seeds)
     grown: dict[str, set[int]] = {}

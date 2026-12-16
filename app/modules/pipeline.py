@@ -169,7 +169,8 @@ def extract_page_fields(
     agreement = plan.agreement if plan is not None else "off"
     if text_layer is not None:
         shifts = layer_registration.register_boxes(text_layer, _fields_on_page(template, alignment)) if config.TEXT_LAYER_REGISTRATION else {}
-        text_fields = extract_fields_from_text_layer(template.template_id, template.version, text_layer, alignment, shifts)
+        text_fields = extract_fields_from_text_layer(template.template_id, template.version, text_layer, alignment, shifts,
+                                                     image_bytes=generic.field_image_bytes)
         # The text layer is exact, but a template's boxes read it at fixed positions: a page whose typed values sit off their cells
         # (another print of the form, a form fed through the printer off-centre) reads a neighbour's words, and the alignment cannot
         # see it because it is fitted on the printed labels. Module 7 rejecting anything - a format, a check digit, a cross-field

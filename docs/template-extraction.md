@@ -184,3 +184,124 @@ template reader alone: 70 auto, 0 wrong). Later stages compare against these.
 | executed_date | 4/4 | 2 / 0 | 4/4 | 0 / 0 |
 | executed_place | 4/4 | 0 / 0 | 4/4 | 0 / 0 |
 | **all** | 119/132 | 67 / 0 | 109/132 | 18 / 0 |
+
+## Stage 3: the template reader with grow (`TEMPLATE_ASSIGN`)
+
+`TEMPLATE_ASSIGN=grow` reads every field from the page word layer through `box_assign` (Stage 2); a field whose cell holds no page word is
+re-read at 3x on the OCR rendering, and failing that read as before. Measured with the template reader alone, as in Stage 0.
+
+| template reader alone | crop | grow |
+|---|---|---|
+| demo_50 digital, right of 792 | 608 | **620** |
+| demo_50 scan, right of 594 | 92 | 89 |
+| demo_50 photo, right of 264 | 16 | 8 |
+| demo_50 all, right of 1650 | 716 | 717 |
+| demo_50 LOC (loop_taxonomy) | 335 | 323 |
+| dev digital, right of 132 | 110 | **111** |
+| dev scan, right of 132 | 28 | 24 |
+| dev values not on the page ("hallucinations") | 61 | 73 |
+
+Wrong at auto is 0 in every column: a page read by one reader is never auto. demo_50 refused 3 documents either way.
+
+Causes with grow, demo_50 (compare Stage 0):
+
+| cause | digital | scan | photo | all |
+|---|---|---|---|---|
+| ID | 0 | 33 | 66 | 99 |
+| PRE | 0 | 64 | 125 | 189 |
+| VAL | 111 | 21 | 4 | 136 |
+| GATE | 509 | 68 | 4 | 581 |
+| FMT | 7 | 20 | 0 | 27 |
+| ML | 20 | 9 | 3 | 32 |
+| LOC | 109 | 181 | 33 | 323 |
+| REC | 36 | 81 | 6 | 123 |
+| UNK | 0 | 117 | 23 | 140 |
+
+What it shows:
+
+* **Text-layer pages gain.** Values cut off at their box are read whole (a shipper address, dates missing their first letters, an AWB
+  number the box clipped).
+* **Scans and photos lose.** The page's one Tesseract read (`--psm 6`, whole page) is a worse reading of a value than the template's own
+  per-box read, which tries several segmentation modes on each crop; growth also picks up neighbouring debris. LOC falls by 12, not "clearly".
+* A first grow run lost more on scans (dev scan 20 of 132): growth took ruling debris (`|`, `_`), low-confidence garbage, a value word that
+  looked like a caption, and multiline growth spread sideways into the next cell. Three fixes followed before the numbers above: an OCR page
+  layer skips words with no letter or digit and words under confidence 40; a caption is stripped from a box only when the whole caption lies
+  in it; a multiline field's lower lines take only the run under its column.
+* Hence a third value, `TEMPLATE_ASSIGN=grow_digital`: grow on text-layer pages, crop on scans and photos. On these runs it would read
+  demo_50 at 620 + 92 + 16 = 728 right, dev at 111 + 28 = 139.
+
+demo_50, per field, right of 50 (template reader alone):
+
+| field | crop | grow |
+|---|---|---|
+| accounting_information | 16 | 14 |
+| agent_iata_code | 14 | 14 |
+| agent_name | 20 | 22 |
+| airport_of_departure | 20 | 19 |
+| airport_of_destination | 18 | 25 |
+| awb_number | 31 | 31 |
+| carrier | 33 | 31 |
+| chargeable_weight | 26 | 26 |
+| charges_code | 25 | 22 |
+| consignee_address | 5 | 7 |
+| consignee_name | 8 | 9 |
+| currency | 21 | 25 |
+| declared_value_carriage | 22 | 23 |
+| declared_value_customs | 21 | 25 |
+| destination_code | 25 | 24 |
+| executed_date | 23 | 23 |
+| executed_place | 25 | 23 |
+| first_carrier_code | 24 | 23 |
+| flight_date | 23 | 23 |
+| gross_weight | 23 | 16 |
+| hs_code | 34 | 29 |
+| invoice_reference | 31 | 32 |
+| nature_of_goods | 32 | 30 |
+| pieces_rcp | 24 | 20 |
+| prepaid_weight_charge | 23 | 26 |
+| rate_charge | 26 | 25 |
+| rate_class | 23 | 23 |
+| shipper_address | 7 | 10 |
+| shipper_name | 10 | 12 |
+| total_charge | 25 | 26 |
+| total_other_charges_agent | 20 | 19 |
+| total_other_charges_carrier | 21 | 21 |
+| total_prepaid | 17 | 19 |
+
+dev, per field, right (digital of 4 / scan of 4):
+
+| field | crop digital | grow digital | crop scan | grow scan |
+|---|---|---|---|---|
+| awb_number | 3 | 3 | 1 | 2 |
+| carrier | 3 | 3 | 2 | 2 |
+| shipper_name | 4 | 4 | 0 | 0 |
+| shipper_address | 3 | 4 | 0 | 0 |
+| consignee_name | 4 | 4 | 1 | 0 |
+| consignee_address | 4 | 4 | 0 | 0 |
+| agent_name | 4 | 4 | 2 | 3 |
+| agent_iata_code | 4 | 4 | 0 | 0 |
+| airport_of_departure | 4 | 4 | 0 | 0 |
+| airport_of_destination | 4 | 4 | 2 | 1 |
+| destination_code | 4 | 4 | 1 | 0 |
+| first_carrier_code | 3 | 3 | 0 | 0 |
+| flight_date | 3 | 3 | 1 | 1 |
+| currency | 4 | 4 | 0 | 0 |
+| charges_code | 3 | 3 | 1 | 1 |
+| declared_value_carriage | 3 | 3 | 0 | 0 |
+| declared_value_customs | 3 | 3 | 1 | 0 |
+| accounting_information | 3 | 3 | 0 | 0 |
+| pieces_rcp | 3 | 3 | 0 | 0 |
+| gross_weight | 3 | 3 | 0 | 0 |
+| rate_class | 3 | 3 | 0 | 0 |
+| chargeable_weight | 3 | 3 | 1 | 1 |
+| rate_charge | 3 | 3 | 0 | 0 |
+| total_charge | 3 | 3 | 0 | 0 |
+| nature_of_goods | 3 | 3 | 1 | 0 |
+| hs_code | 3 | 3 | 4 | 1 |
+| invoice_reference | 3 | 3 | 4 | 4 |
+| prepaid_weight_charge | 3 | 3 | 1 | 0 |
+| total_other_charges_agent | 3 | 3 | 1 | 1 |
+| total_other_charges_carrier | 3 | 3 | 0 | 0 |
+| total_prepaid | 3 | 3 | 1 | 2 |
+| executed_date | 4 | 4 | 0 | 2 |
+| executed_place | 4 | 4 | 3 | 3 |

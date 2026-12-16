@@ -14,6 +14,7 @@ import io
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Optional
 
 import pytesseract
 from PIL import Image
@@ -34,6 +35,7 @@ from app.config import (
 from app.models.text_layer import TextLayer, TextWord
 from app.modules.alignment import Alignment
 from app.modules.template_store import get_template_version
+from app import config
 from app.modules import layer_registration
 from app.schemas.template import TemplateField, TemplateOut
 from app.utils.geometry import clamped_crop_box
@@ -47,6 +49,10 @@ class FieldExtractionResult:
     aggregate_confidence: float
     psm_used: int  # 0 when the value came from a text layer - no OCR mode was involved
     source: str = "ocr"  # "ocr" | "text_layer"
+    # Set by the template scan (TEMPLATE_ASSIGN=grow): how the value was found - "page_words" (assigned from the page word layer),
+    # "cell_reread" (the cell re-read at 3x because the page words had nothing there) or "crop" (the box read as before) - with
+    # box_assign's flags, the drawn box and the grown box (page fractions).
+    assignment: Optional[dict] = None
 
 
 def _words_and_confidences(data: dict) -> tuple[list[str], list[float]]:
@@ -395,13 +401,46 @@ def _apply_field_options(fields: list[TemplateField], read: dict[str, FieldExtra
             confidence, word_confidences = 0.0, []
         out[field.id] = FieldExtractionResult(
             field_id=field.id, raw_text=text, word_confidences=word_confidences,
-            aggregate_confidence=confidence, psm_used=source.psm_used, source=source.source,
+            aggregate_confidence=confidence, psm_used=source.psm_used, source=source.source, assignment=source.assignment,
         )
     return out
 
 
+def _record(assignment, how: str) -> dict:
+    return {"source": how, "words": assignment.source, "flags": sorted(assignment.flags), "drawn_box": list(assignment.drawn_box),
+            "grown_box": list(assignment.grown_box) if assignment.grown_box else None}
+
+
+def _assigned(fields: list[TemplateField], layer, fallback, reread=None) -> dict[str, FieldExtractionResult]:
+    """The template scan's reads (box_assign over the page word layer `layer`). A field whose cell holds no page word is re-read by
+    `reread(field, area)` when given (a scan: the cell at 3x), else - or when that finds nothing too - read as before by `fallback(field)`."""
+    from app.modules import box_assign
+
+    assignments = box_assign.assign(layer, fields)
+    out: dict[str, FieldExtractionResult] = {}
+    for field in fields:
+        if field.from_field is not None:
+            continue
+        a = assignments[field.id]
+        source = "text_layer" if layer.source == "text_layer" else "ocr"
+        if a.words:
+            out[field.id] = FieldExtractionResult(field.id, a.value, list(a.confidences), a.confidence, 0, source, _record(a, "page_words"))
+            continue
+        if reread is not None:
+            read = reread(field, layer.cell_around(tuple(field.bbox)) or tuple(field.bbox))
+            if read is not None and read.raw_text.strip():
+                read.assignment = _record(a, "cell_reread")
+                out[field.id] = read
+                continue
+        read = fallback(field)
+        read.assignment = _record(a, "crop")
+        out[field.id] = read
+    return out
+
+
 def extract_fields_from_text_layer(
-    template_id: str, version: int, layer: TextLayer, alignment: Alignment | None = None, shifts: dict[str, tuple[float, float]] | None = None
+    template_id: str, version: int, layer: TextLayer, alignment: Alignment | None = None, shifts: dict[str, tuple[float, float]] | None = None,
+    image_bytes: bytes | None = None,
 ) -> dict[str, FieldExtractionResult]:
     """
     Text-native counterpart of extract_fields: same exact-version lookup, same
@@ -414,8 +453,29 @@ def extract_fields_from_text_layer(
     fields = _fields_on_page(template, alignment)
     if shifts:  # layer registration (app/modules/layer_registration.py): these boxes are read where the typed text sits
         fields = [f.model_copy(update={"bbox": layer_registration.shifted(f.bbox, shifts[f.id])}) if f.id in shifts else f for f in fields]
-    read = {field.id: extract_field_from_text_layer(layer, field) for field in fields if field.from_field is None}
+    if config.template_grows(text_layer=True):  # the template scan: the page's words assigned to the boxes, overflow recovered
+        from app.modules import page_layer
+
+        words = page_layer.build(image_bytes, layer, image_rulings=image_bytes is not None)
+        read = _assigned(fields, words, lambda field: extract_field_from_text_layer(layer, field))
+    else:
+        read = {field.id: extract_field_from_text_layer(layer, field) for field in fields if field.from_field is None}
     return _apply_field_options(fields, read)
+
+
+def _cell_reread(image_bytes: bytes):
+    """A field's cell read again by Tesseract at 3x on the OCR rendering (locate.region_words_with_confidence)."""
+    from app.modules import locate
+
+    def read(field: TemplateField, area) -> Optional[FieldExtractionResult]:
+        found = locate.region_words_with_confidence(image_bytes, tuple(area))
+        if not found:
+            return None
+        ordered = [w for line in group_lines(found, box=lambda w: w[1]) for w in line]
+        confs = [c for _t, _b, c in ordered]
+        return FieldExtractionResult(field.id, " ".join(t for t, _b, _c in ordered), confs, _aggregate_confidence(confs), 11, "ocr")
+
+    return read
 
 
 def extract_fields(
@@ -457,6 +517,11 @@ def extract_fields(
     # subprocesses, and the calling thread is blocked on I/O throughout.
     # A derived field (from_field) is selected out of another field's text afterwards: it is not read.
     to_read = [field for field in fields if field.from_field is None]
+    if config.template_grows(text_layer=False):  # the template scan over the page's one Tesseract read; an empty cell is re-read at 3x
+        from app.modules import page_layer
+
+        words = page_layer.build(image_bytes, None)
+        return _apply_field_options(fields, _assigned(fields, words, lambda field: extract_field(image, field), _cell_reread(image_bytes)))
     with ThreadPoolExecutor(max_workers=FIELD_OCR_WORKERS) as pool:
         results = pool.map(lambda field: extract_field(image, field), to_read)
         read = {result.field_id: result for result in results}

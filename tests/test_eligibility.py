@@ -127,3 +127,16 @@ def test_a_check_that_relies_on_a_field_that_failed_its_own_rule_confirms_nothin
     summary = _template_read({"awb_number": "176-14247731", "carrier": "Emirates"})  # wrong check digit, same airline prefix
     findings = {fid: r.reasons for fid, r in summary.flagged.items()}
     assert "carrier" not in eligibility.confirmed_by_checks(summary.checks, findings)
+
+
+def test_an_awb_number_with_no_heading_is_approved_only_through_the_strict_top_position_rule():
+    from tests.layout_fixtures import line
+    no_heading = form(headings={"awb": None}, values={"awb_number": None})
+    standard = no_heading + line(GOOD_AWB, 0.06, 0.030) + line(GOOD_AWB, 0.75, 0.030)
+    t = _tiers({"awb_number": GOOD_AWB}, standard)["awb_number"]
+    assert t.tier == "auto" and t.field_associated, t.reasons
+    once = no_heading + line(GOOD_AWB, 0.06, 0.030)  # printed once: the rule does not apply, the field is held
+    t = _tiers({"awb_number": GOOD_AWB}, once)["awb_number"]
+    assert t.tier == "spot_check" and "field_label_not_found" in t.reasons
+    t = _tiers({"awb_number": GOOD_AWB}, standard, others={})["awb_number"]  # one reader: still never auto
+    assert t.tier == "spot_check" and "single_reader" in t.reasons

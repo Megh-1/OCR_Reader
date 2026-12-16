@@ -43,6 +43,29 @@ def page_words(image_bytes: bytes) -> tuple[Word, ...]:
     return _words_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes)
 
 
+REGION_SCALE = 3  # a heading area is read again at this many times the page's resolution: printed captions are small
+
+
+def region_words(image_bytes: bytes, region: tuple[float, float, float, float]) -> list[Word]:
+    """The words Tesseract reads in `region` (page fractions) of the page, enlarged REGION_SCALE times, in fractions of the whole page."""
+    image = Image.open(io.BytesIO(image_bytes)).convert("L")
+    width, height = image.size
+    x0, y0 = max(0, int(region[0] * width)), max(0, int(region[1] * height))
+    x1, y1 = min(width, int(region[2] * width)), min(height, int(region[3] * height))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return []
+    crop = image.crop((x0, y0, x1, y1))
+    crop = crop.resize((crop.width * REGION_SCALE, crop.height * REGION_SCALE), Image.LANCZOS)
+    data = pytesseract.image_to_data(crop, config="--psm 11", output_type=pytesseract.Output.DICT)
+    words: list[Word] = []
+    for text, conf, x, y, w, h in zip(data["text"], data["conf"], data["left"], data["top"], data["width"], data["height"]):
+        if not text.strip() or float(conf) < 0:
+            continue
+        s = REGION_SCALE
+        words.append((text.strip(), ((x0 + x / s) / width, (y0 + y / s) / height, (x0 + (x + w) / s) / width, (y0 + (y + h) / s) / height)))
+    return words
+
+
 def _lines(boxes: list[tuple[float, float, float, float]]) -> list[list[float]]:
     """One box per printed line: consecutive word boxes whose vertical centres sit within one word height of each other are merged."""
     merged: list[list[float]] = []

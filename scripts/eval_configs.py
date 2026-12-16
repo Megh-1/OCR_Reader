@@ -29,20 +29,33 @@ from scripts.score_real import EVAL, _page_text, load_split, score, table  # noq
 from scripts.seed_templates import AIR_WAYBILL  # noqa: E402
 
 
-def _layout(split: str, entry: dict):
-    """The page's words and headings as the app builds them (upright, processed page; text layer or one Tesseract pass), words cached."""
-    cache = EVAL / split / "_pagewords" / f"{entry['doc_id']}.json"
-    if cache.exists():
-        words = [(t, tuple(b)) for t, b in json.loads(cache.read_text(encoding="utf-8"))]
-    else:
+_IMAGES: dict[tuple[str, str], tuple[bytes, object]] = {}
+
+
+def _page_image(split: str, entry: dict):
+    """The upright, processed page the app reads words from, and the page's text layer (None for a scan)."""
+    key = (split, entry["doc_id"])
+    if key not in _IMAGES:
         d = EVAL / split
         layers = extract_text_layers((d / entry["file"]).read_bytes()) if entry["file"].endswith(".pdf") else []
         layer = layers[0] if layers else None
         page = page_prep.prepare_page((d / f"{entry['doc_id']}.png").read_bytes(), layer).image_bytes
-        words = page_pipeline.page_words(preprocess_image(page, deskew=layer is None).field_image_bytes, layer) or []
+        _IMAGES[key] = (preprocess_image(page, deskew=layer is None).field_image_bytes, layer)
+    return _IMAGES[key]
+
+
+def _layout(split: str, entry: dict, values: dict[str, str]):
+    """The page's words and headings as the app builds them (upright, processed page; text layer or one Tesseract pass; headings OCR
+    missed read again around the values), words cached."""
+    cache = EVAL / split / "_pagewords" / f"{entry['doc_id']}.json"
+    image, layer = _page_image(split, entry)
+    if cache.exists():
+        words = [(t, tuple(b)) for t, b in json.loads(cache.read_text(encoding="utf-8"))]
+    else:
+        words = page_pipeline.page_words(image, layer) or []
         cache.parent.mkdir(exist_ok=True)
         cache.write_text(json.dumps(words), encoding="utf-8")
-    return PageLayout(words, AIR_WAYBILL.fields)
+    return page_pipeline.reread_headings(PageLayout(words, AIR_WAYBILL.fields), values, image)
 
 
 def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev") -> dict:
@@ -58,7 +71,8 @@ def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev"
             sd = sres["docs"].get(entry["doc_id"])
             if sd and sd.get("status") == "ok":
                 others[sname] = {fid: f["value"] for fid, f in sd["fields"].items()}
-        tiers = tier_fields(AIR_WAYBILL, {fid: (f["value"], f.get("source_text", "")) for fid, f in d["fields"].items()}, d["reader"], others, _page_text(split, entry), _layout(split, entry))
+        tiers = tier_fields(AIR_WAYBILL, {fid: (f["value"], f.get("source_text", "")) for fid, f in d["fields"].items()}, d["reader"], others, _page_text(split, entry),
+                           _layout(split, entry, {fid: f["value"] for fid, f in d["fields"].items()}))
         docs[entry["doc_id"]] = {
             "status": "ok", "template_id": None,
             "fields": {fid: {"value": t.value, "tier": t.tier, "engines": t.engines, "grounded": t.grounded, "associated": t.field_associated, "agreed": t.agreed, "reasons": t.reasons} for fid, t in tiers.items()},

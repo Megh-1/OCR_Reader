@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 import statistics
 from dataclasses import asdict, dataclass, field as dc_field
-from typing import Iterable, Mapping, Optional, Sequence
+from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 from rapidfuzz import fuzz
 
@@ -56,7 +56,7 @@ LABEL_ALIASES: dict[str, tuple[str, ...]] = {
     "rate_charge": ("rate / charge", "rate charge"),
     "total_charge": (),  # "Total" alone is printed in many places: see ANCHORED
     "nature_of_goods": ("nature and quantity of goods (incl. dimensions or volume)", "nature and quantity of goods", "description of goods"),
-    "hs_code": ("nature and quantity of goods", "hs code", "hsn code", "h.s. code"),
+    "hs_code": ("nature and quantity of goods", "hs code", "hs-code", "hsn code", "h.s. code"),
     "invoice_reference": ("nature and quantity of goods", "invoice no", "inv no", "invoice number"),
     "prepaid_weight_charge": ("weight charge",),
     "total_other_charges_agent": ("total other charges due agent",),
@@ -98,6 +98,16 @@ DROP_NARROW, DROP_WIDE = 0.06, 0.12  # how far below its heading a cell reaches 
 INLINE_GAP = 0.03  # "Label: value": a heading this close on the left owns the word whatever is above
 LEFT_GAP = 0.08  # further than this, a heading on the left says nothing
 TEMPLATE_BOX_SLACK = 0.02
+# A heading not found in the page's words is looked for again around the value: this far left, above, right and below it (page fractions),
+# at up to this many places the value is printed, and at most this many areas per page.
+REREAD_MARGINS = (0.15, 0.10, 0.15, 0.04)
+REREAD_PLACES, REREAD_MAX_AREAS = 3, 24
+REREAD_OVERLAP = 0.5  # an old word this much covered by a heading word found on the re-read is that word misread, and is replaced
+# The air waybill number has no printed heading on many forms: it is printed at the top, once on the left and once on the right.
+AWB_TOP_BAND = 0.08
+_AWB = re.compile(r"^(\d{3})-?\s?(\d{8})$")
+_AIRPORT = re.compile(r"^[A-Z]{3}$")
+AWB_TOP_POSITION = "standard air waybill number position (top left and top right)"
 
 
 @dataclass(frozen=True)
@@ -169,6 +179,7 @@ class PageLayout:
     """The page's words with every heading found and each remaining word given to the heading whose cell it is in. Built once per page."""
 
     def __init__(self, words: Iterable[Word], fields: Sequence = ()):
+        self._fields = list(fields)
         self.words: list[Word] = [(t, tuple(b)) for t, b in words if t.strip()]
         self._tokens = [_token(t) for t, _ in self.words]
         heights = [b[3] - b[1] for _, b in self.words]
@@ -352,6 +363,96 @@ class PageLayout:
             used.append(hit)
         return used if not missed_digits and len(used) >= VALUE_COVERAGE * len(tokens) else []
 
+    # ---------------------------------------------------------------- headings OCR missed
+
+    def _places(self, value: str) -> list[list[int]]:
+        """Up to REREAD_PLACES separate runs of words that are `value`, anywhere on the page."""
+        free, places = list(range(len(self.words))), []
+        while len(places) < REREAD_PLACES:
+            found = self._find(value, free)
+            if not found:
+                break
+            places.append(found)
+            free = [i for i in free if i not in found]
+        return places
+
+    def reread(self, values: Mapping[str, str], read_area: Callable[[Box], list[Word]]) -> "PageLayout":
+        """The layout with headings OCR missed found again. For every field whose value is on the page but whose heading was not found, the
+        area around the value is read again (`read_area`: a higher-resolution OCR of one area, words in page fractions). Only words that make
+        up a heading are kept from the re-read; no value word is added or changed, and the rules that tie a value to a heading are the same.
+        Returns self when no heading is missing or the re-read finds none."""
+        found_for = {fid for label in self.labels for fid in label.fields}
+        areas: list[Box] = []
+        for fid, value in values.items():
+            if fid in found_for or not value.strip() or fid not in {f.id for f in self._fields}:
+                continue
+            for place in self._places(value):
+                x0 = min(self.words[i][1][0] for i in place)
+                y0 = min(self.words[i][1][1] for i in place)
+                x1 = max(self.words[i][1][2] for i in place)
+                y1 = max(self.words[i][1][3] for i in place)
+                left, above, right, below = REREAD_MARGINS
+                area = (max(0.0, x0 - left), max(0.0, y0 - above), min(1.0, x1 + right), min(1.0, y1 + below))
+                if not any(a[0] <= area[0] and a[1] <= area[1] and a[2] >= area[2] and a[3] >= area[3] for a in areas):
+                    areas.append(area)
+        new: list[Word] = []
+        for area in areas[:REREAD_MAX_AREAS]:
+            new.extend((t, tuple(b)) for t, b in read_area(area) if t.strip())
+        if not new:
+            return self
+        trial = PageLayout(self.words + new, self._fields)
+        heading_words = [trial.words[i] for i in sorted(trial._label_words) if i >= len(self.words)]
+        if not heading_words:
+            return self
+
+        def covered(old: Box) -> bool:
+            area = max(1e-9, (old[2] - old[0]) * (old[3] - old[1]))
+            for _t, b in heading_words:
+                w = min(old[2], b[2]) - max(old[0], b[0])
+                h = min(old[3], b[3]) - max(old[1], b[1])
+                if w > 0 and h > 0 and w * h / area >= REREAD_OVERLAP:
+                    return True
+            return False
+
+        kept = [w for i, w in enumerate(self.words) if i in self._label_words or not covered(w[1])]
+        return PageLayout(kept + heading_words, self._fields)
+
+    def _awb_at_top(self, value: str) -> Optional[tuple[list[int], list[int]]]:
+        """The air waybill number where the IATA form prints it without a heading: a line at the top left and a line at the top right, each
+        holding exactly that number (a three-letter airport code may sit between prefix and serial), with a valid check digit, and no
+        heading claiming the words. Every other case is None."""
+        m = _AWB.match(value.strip())
+        if not m:
+            return None
+        prefix, serial = m.groups()
+        if int(serial[:7]) % 7 != int(serial[7]):
+            return None
+        top = [i for i, (_t, b) in enumerate(self.words) if _cy(b) < AWB_TOP_BAND and i not in self._label_words]
+        sides: dict[str, list[int]] = {}
+        rows: list[list[int]] = []
+        for i in self._reading_order(top):
+            if rows and _on_line(self.words[rows[-1][0]][1], self.words[i][1]):
+                rows[-1].append(i)
+            else:
+                rows.append([i])
+        for row in rows:
+            for side, part in (("left", [i for i in row if _cx(self.words[i][1]) < 0.5]), ("right", [i for i in row if _cx(self.words[i][1]) >= 0.5])):
+                if not part:
+                    continue
+                digits = "".join(re.sub(r"\D", "", self.words[i][0]) for i in part)
+                rest = [self.words[i][0] for i in part if not re.search(r"\d", self.words[i][0]) and _token(self.words[i][0])]
+                if digits == prefix + serial and len(rest) <= 1 and all(_AIRPORT.match(t) for t in rest):
+                    if all(self._owners.get(i) is None for i in part):
+                        sides.setdefault(side, part)
+        if "left" in sides and "right" in sides:
+            return sides["left"], sides["right"]
+        return None
+
+    def _inside(self, index: int, box: Sequence[float]) -> bool:
+        x0, y0, x1, y1 = box
+        b = self.words[index][1]
+        return x0 - TEMPLATE_BOX_SLACK <= _cx(b) <= x1 + TEMPLATE_BOX_SLACK and y0 - TEMPLATE_BOX_SLACK <= _cy(b) <= y1 + TEMPLATE_BOX_SLACK
+
     def associate(self, field_id: str, value: str, template_box: Optional[Sequence[float]] = None) -> Association:
         """Whether `value` is printed in the cell of `field_id`'s own heading (and inside the template's box for it, when one is given)."""
         if not value.strip():
@@ -359,6 +460,13 @@ class PageLayout:
         if not self.words:
             return Association("failed", "no_page_words")
         own = [label for label in self.labels if field_id in label.fields]
+        if not own and field_id == "awb_number":
+            at_top = self._awb_at_top(value)
+            if at_top:
+                used = {"label": AWB_TOP_POSITION, "value_boxes": self._lines(at_top[0]) + self._lines(at_top[1])}
+                if template_box is not None and not any(self._inside(i, template_box) for i in (*at_top[0], *at_top[1])):
+                    return Association("failed", "outside_template_box", **used)
+                return Association("confirmed", None, **used)
         if not own:
             return Association("failed", "label_not_found")
         for label in own:
@@ -368,13 +476,7 @@ class PageLayout:
             boxes = self._lines(found)
             used = {"label": label.phrase, "label_box": list(label.box), "value_boxes": boxes}
             if template_box is not None:
-                x0, y0, x1, y1 = template_box
-                outside = any(
-                    not (x0 - TEMPLATE_BOX_SLACK <= _cx(self.words[i][1]) <= x1 + TEMPLATE_BOX_SLACK
-                         and y0 - TEMPLATE_BOX_SLACK <= _cy(self.words[i][1]) <= y1 + TEMPLATE_BOX_SLACK)
-                    for i in found
-                )
-                if outside:
+                if not all(self._inside(i, template_box) for i in found):
                     return Association("failed", "outside_template_box", **used)
             return Association("confirmed", None, **used)
 

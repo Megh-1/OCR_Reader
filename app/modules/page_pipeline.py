@@ -11,9 +11,12 @@ air waybill schema (an ID card template) is never read here.
 from __future__ import annotations
 
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field as dc_field
 from typing import Optional
+
+import httpx
 
 from app import config
 from app.models.text_layer import TextLayer
@@ -67,6 +70,29 @@ def configured_specs() -> list[EngineSpec]:
         else:
             log.warning("READER_PAGE_ENGINES names %r, which is not a page engine in the engines file", name)
     return specs
+
+
+PROBE_TIMEOUT_S = 5.0
+
+
+def engines_reachable(specs: list[EngineSpec], transport: Optional[httpx.BaseTransport] = None) -> bool:
+    """
+    Whether at least one configured page engine answers at all: GET {url}/models, which Ollama and every OpenAI-compatible server serve.
+    Cheap and side-effect free, so the batch worker asks it BEFORE reading a page (batch.py): with no engine up it retries the job later
+    instead of writing a degraded read. Says nothing about whether a read will succeed; a read that fails mid-page is still capped
+    (pipeline.py: nothing a page engine was meant to read reaches auto without it).
+    """
+    for spec in specs:
+        token = os.environ.get(spec.token_env, "") if spec.token_env else ""
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        timeout = httpx.Timeout(PROBE_TIMEOUT_S, connect=min(PROBE_TIMEOUT_S, spec.connect_timeout_s or PROBE_TIMEOUT_S))
+        try:
+            with httpx.Client(timeout=timeout, transport=transport, headers=headers) as http:
+                if http.get(f"{spec.url}/models").is_success:
+                    return True
+        except httpx.HTTPError as exc:
+            log.warning("page engine %s at %s does not answer: %s", spec.name, spec.url, type(exc).__name__)
+    return False
 
 
 def is_awb_schema(template: TemplateOut) -> bool:

@@ -1,0 +1,143 @@
+# The pilot stack (docs/deployment.md). Only the Caddy proxy publishes ports (80 for the redirect and ACME, 443 for HTTPS);
+# the API, workers, UI, Postgres and Redis talk on the private compose network and are unreachable from outside the host.
+#
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/pilot.env up -d --build
+#
+# Images are built from this checkout: the Python packages come from requirements-lock.txt (the set CI tests), never resolved afresh.
+
+name: awb-pilot
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+# What the API and the workers share. Every value is either fixed here or comes from deploy/pilot.env.
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/pilot.env}@postgres:5432/idp_pipeline
+  REDIS_URL: redis://redis:6379/0
+  # The model server that reads pages (Ollama, or any OpenAI-compatible server), e.g. http://gpu-host.internal:11434/v1.
+  # When it does not answer, a document waits and retries (BATCH_RETRY_INTERVALS, seconds); after the last retry it is read
+  # without it and every field goes to review: nothing is auto without the page engines.
+  READER_ENGINES_FILE: /app/config/reader_engines.production.json
+  OLLAMA_URL: ${OLLAMA_URL:?set OLLAMA_URL in deploy/pilot.env}
+  OLLAMA_TOKEN: ${OLLAMA_TOKEN:-}
+  READER_MODE: ${READER_MODE:-page_first}
+  READER_PAGE_ENGINES: ${READER_PAGE_ENGINES:-page_qwen3vl,page_glmocr}
+  BATCH_RETRY_INTERVALS: ${BATCH_RETRY_INTERVALS:-30,120,600,1800}
+  VLM_READER_PROFILE_DIR: /app/reader_profiles
+  INTEGRATION_API_ENABLED: ${INTEGRATION_API_ENABLED:-1}
+  SESSION_COOKIE_SECURE: "1" # served over HTTPS only
+  TZ: ${TZ:-UTC}
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: idp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/pilot.env}
+      POSTGRES_DB: idp_pipeline
+    volumes:
+      - postgres_data:/var/lib/postgresql/data # uploads and page images live here too (docs/deployment.md, "What is stored where")
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U idp -d idp_pipeline"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The queue survives a restart: append-only file, fsync every second.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  app:
+    build:
+      context: ..
+      target: runtime
+    image: awb-pilot/api:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment: *app-env
+    volumes:
+      # Reader profiles are built from real documents, so they are never baked into an image. Only the crop engines use them.
+      - ${READER_PROFILE_DIR:-../data/reader_profiles}:/app/reader_profiles:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # The image has no curl. /health answers once the migration in the image's CMD has run and uvicorn is up.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging: *logging
+
+  worker:
+    image: awb-pilot/api:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    environment: *app-env
+    volumes:
+      - ${READER_PROFILE_DIR:-../data/reader_profiles}:/app/reader_profiles:ro
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    # On stop, RQ finishes the document in hand (BATCH_JOB_TIMEOUT is 600 s); Docker's default 10 s would kill it mid-read.
+    stop_grace_period: 10m
+    depends_on:
+      app: { condition: service_healthy } # the app's start-up migrates the database
+    healthcheck:
+      # Healthy = a worker in this container is registered in Redis and heartbeating (app/worker.py --healthcheck).
+      test: ["CMD", "python", "-m", "app.worker", "--healthcheck"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+    logging: *logging
+
+  frontend:
+    build:
+      context: ../frontend
+    image: awb-pilot/frontend:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      app: { condition: service_healthy }
+    # Health check: in frontend/Dockerfile.
+    logging: *logging
+
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in deploy/pilot.env}
+      TLS_MODE: ${TLS_MODE:-acme}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates (and the internal CA's root key): keep this volume
+      - caddy_config:/config
+    depends_on:
+      frontend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:

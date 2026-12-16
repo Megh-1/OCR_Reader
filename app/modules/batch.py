@@ -31,7 +31,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from redis.exceptions import RedisError
 from rq import Retry, get_current_job
+from rq.job import Job
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.config import (
     BATCH_JOB_TIMEOUT,
@@ -41,7 +43,7 @@ from app.config import (
     MAX_UPLOAD_BYTES,
 )
 from app.db import SessionLocal
-from app.modules import audit
+from app.modules import audit, page_pipeline
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
@@ -103,7 +105,19 @@ def submit_batch(
             detail={"reason_code": "too_many_documents",
                     "message": f"{len(files)} documents submitted; a batch holds at most {BATCH_MAX_DOCUMENTS}"},
         )
+    uploads = read_uploads(files)
+    batch_id = enqueue_uploads(uploads, type_hint, principal, route="/documents/batch")
+    return BatchSubmitResponse(
+        batch_id=batch_id,
+        status="queued",
+        document_count=len(uploads),
+        documents=[BatchDocumentSubmitted(index=i, filename=name, status="queued") for i, (name, _) in enumerate(uploads)],
+        status_url=f"/documents/batch/{batch_id}/status",
+    )
 
+
+def read_uploads(files: list[UploadFile]) -> list[tuple[str, bytes]]:
+    """(filename, bytes) per upload; one file over MAX_UPLOAD_BYTES rejects the whole request (422)."""
     uploads = []
     for upload in files:
         data = upload.file.read()
@@ -114,45 +128,104 @@ def submit_batch(
                         "message": f"{upload.filename!r} exceeds the max size of {MAX_UPLOAD_BYTES} bytes"},
             )
         uploads.append((upload.filename or "unnamed", data))
+    return uploads
 
-    queue = get_queue()
+
+def check_queue() -> None:
+    """503 if the job queue is unreachable. Called before writing anything: a document that could never run must not
+    leave a row saying "queued"."""
     try:
-        queue.connection.ping()
+        get_queue().connection.ping()
     except RedisError as exc:
-        # Before writing anything: a batch that could never run must not leave rows saying "queued".
         raise HTTPException(
             status_code=503,
             detail={"reason_code": "queue_unavailable", "message": f"the job queue is unreachable ({type(exc).__name__})"},
         )
 
+
+def register_uploads(
+    session: Session, uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str
+) -> tuple[str, list[int]]:
+    """
+    Adds a batch of these uploads owned by the caller, its documents ("queued") and the upload audit event to the
+    session, and returns (batch_id, document ids). Flushes but does not commit: the caller commits, together with
+    anything that must exist only if the batch does (an idempotency key). Queue the documents after the commit.
+    """
     batch_id = uuid.uuid4().hex
     now = _now()
-    with SessionLocal() as session:
-        session.add(BatchRecord(id=batch_id, created_at=now, type_hint=type_hint, owner=principal.owner))
-        # The models declare no relationship(), so SQLAlchemy does not know the documents depend on
-        # the batch row and may insert them first (it did, and hit the foreign key).
-        session.flush()
-        records = [
-            BatchDocumentRecord(batch_id=batch_id, position=i, filename=name, status="queued", attempts=0,
-                                payload=data, created_at=now)
-            for i, (name, data) in enumerate(uploads)
-        ]
-        session.add_all(records)
-        # No file names: they often carry the AWB number, and the audit trail outlives the documents.
-        audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route="/documents/batch",
-                     files=[audit.file_facts(data) for _, data in uploads])
-        session.commit()
-        document_ids = [r.id for r in records]
+    session.add(BatchRecord(id=batch_id, created_at=now, type_hint=type_hint, owner=principal.owner))
+    # The models declare no relationship(), so SQLAlchemy does not know the documents depend on
+    # the batch row and may insert them first (it did, and hit the foreign key).
+    session.flush()
+    records = [
+        BatchDocumentRecord(batch_id=batch_id, position=i, filename=name, status="queued", attempts=0,
+                            payload=data, created_at=now)
+        for i, (name, data) in enumerate(uploads)
+    ]
+    session.add_all(records)
+    # No file names: they often carry the AWB number, and the audit trail outlives the documents.
+    audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route=route,
+                 files=[audit.file_facts(data) for _, data in uploads])
+    session.flush()
+    return batch_id, [r.id for r in records]
 
-    retry = Retry(max=BATCH_MAX_RETRIES, interval=list(BATCH_RETRY_INTERVALS))
+
+def _job_id(document_id: int) -> str:
+    return f"batchdoc-{document_id}"
+
+
+def ensure_queued(document_id: int) -> bool:
+    """
+    Puts the document's job on the queue unless it needs none: True if this call queued it. Safe to call any number of
+    times from any process, which is what lets a crash between committing a document and queueing it be repaired by a
+    retry or a sweep without ever queueing it twice. Only a document still "queued" with no job in Redis is queued
+    (a worker marks it "processing" as soon as it starts, and a waiting retry is still a job), and the decision is made
+    holding the document's row lock, so two callers cannot both see "no job" and both queue it. Raises RedisError.
+    """
+    queue = get_queue()
+    with SessionLocal() as session:
+        record = session.scalars(
+            select(BatchDocumentRecord).where(BatchDocumentRecord.id == document_id).with_for_update()
+        ).one_or_none()
+        if record is None or record.status != "queued" or Job.exists(_job_id(document_id), connection=queue.connection):
+            return False
+        queue.enqueue(
+            process_batch_document, document_id,
+            job_id=_job_id(document_id), retry=Retry(max=BATCH_MAX_RETRIES, interval=list(BATCH_RETRY_INTERVALS)),
+            job_timeout=BATCH_JOB_TIMEOUT, result_ttl=3600, failure_ttl=86400,
+        )
+        return True  # leaving the block rolls back the (read-only) transaction and releases the lock
+
+
+def requeue_stranded() -> int:
+    """
+    Queues every document left "queued" with no job, e.g. by an API process that died between committing it and
+    queueing it. Run at API start (app/main.py). Returns how many it queued. Raises RedisError.
+    """
+    with SessionLocal() as session:
+        ids = session.scalars(select(BatchDocumentRecord.id).where(BatchDocumentRecord.status == "queued")).all()
+    requeued = sum(ensure_queued(document_id) for document_id in ids)
+    if requeued:
+        log.warning("queued %d document(s) that had been registered but never queued", requeued)
+    return requeued
+
+
+def enqueue_uploads(uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str) -> str:
+    """
+    Records a batch of these uploads owned by the caller, enqueues one job per document and returns the batch_id.
+    Shared by POST /documents/batch and POST /api/v1/awbs without an Idempotency-Key, so both run the same worker,
+    retries and audit. 503 if the queue is unreachable before anything is written, or fails part-way (the unqueued
+    documents are marked failed).
+    """
+    check_queue()
+    with SessionLocal() as session:
+        batch_id, document_ids = register_uploads(session, uploads, type_hint, principal, route)
+        session.commit()
+
     enqueued = 0
     try:
         for document_id in document_ids:
-            queue.enqueue(
-                process_batch_document, document_id,
-                job_id=f"batchdoc-{document_id}", retry=retry, job_timeout=BATCH_JOB_TIMEOUT,
-                result_ttl=3600, failure_ttl=86400,
-            )
+            ensure_queued(document_id)
             enqueued += 1
     except RedisError as exc:
         # Redis went away mid-way. Documents already enqueued will still run; the rest never will,
@@ -164,14 +237,7 @@ def submit_batch(
                     "message": f"the queue failed after {enqueued} of {len(document_ids)} documents were queued; "
                                f"see the batch status for which"},
         )
-
-    return BatchSubmitResponse(
-        batch_id=batch_id,
-        status="queued",
-        document_count=len(uploads),
-        documents=[BatchDocumentSubmitted(index=i, filename=name, status="queued") for i, (name, _) in enumerate(uploads)],
-        status_url=f"/documents/batch/{batch_id}/status",
-    )
+    return batch_id
 
 
 def _fail_unqueued(document_ids: list[int], error: str) -> None:
@@ -300,8 +366,30 @@ def process_batch_document(document_id: int) -> None:
         raise
 
 
+class InferenceUnavailable(RuntimeError):
+    """No configured page engine answers: retry the whole document later rather than write a read made without them."""
+
+
+def _check_inference() -> None:
+    """
+    Before any page is read: if page mode is on and none of its engines answers, and RQ will retry this job, raise so it does.
+    On the last attempt (or outside a worker) the document is read without them: the template path's values are capped at
+    spot_check (pipeline.py) and an unmatched page goes to a person, so the AWB is needs_review and nothing is auto.
+    """
+    if not page_pipeline.enabled():
+        return
+    specs = page_pipeline.configured_specs()
+    if not specs or page_pipeline.engines_reachable(specs):
+        return
+    job = get_current_job()
+    if job is not None and job.should_retry:
+        raise InferenceUnavailable(f"inference_unavailable: no page engine answers ({', '.join(sorted({s.url for s in specs}))})")
+    log.warning("no page engine answers and no retry is left: reading without them; nothing on this document can be auto")
+
+
 def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str], owner: Optional[str] = None) -> None:
     pages, metadata, text_layers = prepare_document(payload, filename, type_hint)
+    _check_inference()  # after ingestion (a bad file fails for good), before any page writes a result
 
     with SessionLocal() as session:
         done = list((session.get(BatchDocumentRecord, document_id).result or {}).get("pages", []))

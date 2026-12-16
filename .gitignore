@@ -55,3 +55,6 @@ skills-lock.json
 
 # the approved retention policy of one deployment
 config/retention.json
+
+# the pilot deployment settings (deploy/pilot.env.example is the template)
+deploy/pilot.env

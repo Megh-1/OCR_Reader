@@ -569,8 +569,11 @@ BATCH_MAX_DOCUMENTS: int = 50  # per request; bounds how many uploads are held i
 # attempt (the last interval repeats). 10/60/300 rides out a Postgres or Redis restart
 # without hammering it; a document that fails ingestion (wrong type, too big, corrupt)
 # is NOT retried, since running the same bytes again cannot change the answer.
-BATCH_MAX_RETRIES: int = 3
-BATCH_RETRY_INTERVALS: tuple[int, ...] = (10, 60, 300)
+# The same retries carry a document over an inference outage (batch.InferenceUnavailable): with the defaults it waits ~6 minutes
+# for the model server before reading without it. A pilot whose model server may be down longer raises BATCH_RETRY_INTERVALS,
+# e.g. "10,60,300,900,1800"; one retry per interval.
+BATCH_RETRY_INTERVALS: tuple[int, ...] = tuple(int(s) for s in os.environ.get("BATCH_RETRY_INTERVALS", "10,60,300").split(",") if s.strip())
+BATCH_MAX_RETRIES: int = len(BATCH_RETRY_INTERVALS)
 # One document takes seconds (roughly 5-6 s per OCR page on this machine's synthetic
 # corpus); this is a ceiling for a hung Tesseract, not a target.
 BATCH_JOB_TIMEOUT: int = 600
@@ -619,6 +622,9 @@ TESSERACT_CMD: str | None = resolve_tesseract_cmd()
 # Authentication (app/modules/auth.py). ON unless AUTH_DISABLED=1, which opens every endpoint to anyone who can reach the server: for local
 # development and tests only, never with real documents on a shared machine.
 AUTH_ENABLED: bool = os.environ.get("AUTH_DISABLED", "") != "1"
+# The /api/v1 integration routes (app/modules/client_api.py) answer 404 unless a deployment turns them on with
+# INTEGRATION_API_ENABLED=1, so they are not exposed to a client by accident.
+INTEGRATION_API_ENABLED: bool = os.environ.get("INTEGRATION_API_ENABLED", "") == "1"
 PASSWORD_MIN_LENGTH: int = 12
 LOGIN_MAX_FAILURES: int = 5  # wrong passwords in a row before the account is locked
 LOGIN_LOCK_MINUTES: int = 15

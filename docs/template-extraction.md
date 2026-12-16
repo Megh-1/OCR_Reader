@@ -429,3 +429,19 @@ Stage 0 -> Stage 5 (grow + both switches), per field where something changed:
 | **all** | 67 / 0 | 83 / 0 | 18 / 0 | 20 / 0 |
 
 right: crop digital 119, scan 109; grow_combine_assoc digital 125, scan 109
+
+## Stage 6: batches with a chosen template
+
+A batch uploaded with a template chosen (`type_hint`) used to lose a page that failed that template's anchors when the page engines could not
+read it: it was refused with a new-template request. Now:
+
+* every such page is marked on its result: `page_meta.template_hint = {"requested": <template id>, "status": "no_match"}` (and
+  `"matched"` when it did match);
+* in page_first mode the page engines read it as any unmatched page (as before, now marked);
+* when they cannot (page mode off, no engine answered), `TEMPLATE_HINT_FALLBACK=1` identifies the page again as if no template had been
+  chosen and reads it with whatever template matches; off, it is refused as before;
+* Results lists `template_hint` and `set_aside` for each result, `GET /results?set_aside=true|false` filters on it, and the Results screen
+  shows a "Template: no match" badge and a "Set aside" view.
+
+The v1 API and the JSON export are unchanged (decided: Results only). Approval is unchanged; tests cover a mixed batch
+(`tests/test_template_hint.py`).

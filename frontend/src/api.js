@@ -77,7 +77,8 @@ export const getTemplateVersion = (templateId, version) =>
   requestJson(`/templates/${encodeURIComponent(templateId)}/versions/${version}`);
 
 // --- results (Module 8) --------------------------------------------------------------
-export const listResults = (limit = 60) => requestJson(`/results?limit=${limit}`);
+export const listResults = (limit = 60, setAside = null) =>
+  requestJson(`/results?limit=${limit}${setAside === null ? '' : `&set_aside=${setAside}`}`);
 export const getExtractionResult = (resultId) => requestJson(`/results/${resultId}`);
 export const resultImageUrl = (resultId) => `/results/${resultId}/image`;
 export const resultOriginalUrl = (resultId) => `/results/${resultId}/original`;

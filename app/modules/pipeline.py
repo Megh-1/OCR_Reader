@@ -328,6 +328,12 @@ def process_page(
             template_boxes=_field_boxes(matched_template, identification.alignment) if matched_template is not None else None,
         )
 
+    # A chosen template the page does not match is recorded on the result, whichever way the page is then read.
+    hint = {"requested": type_hint, "status": "matched" if identification.confirmed else (identification.reason or "no_match")} if type_hint else None
+    if page_first is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK:
+        log.info("page %d: does not match the chosen template %s (%s); identifying it as if none had been chosen", page_index, type_hint, identification.reason)
+        identification = identify_document_type(processed.image_bytes, None)
+
     if page_first is None and not identification.confirmed:
         queue_id = enqueue_new_template_needed(type_hint, identification.reason)
         audit.record_now("extraction.unrecognised", audit.SYSTEM, requested_by=owner, queue_id=queue_id, reason=identification.reason)
@@ -429,6 +435,8 @@ def process_page(
     page_meta = page_prep.page_meta(prep, vlm_info, read_by_page_engines=page_first is not None)
     if field_boxes:
         page_meta["field_boxes"] = field_boxes
+    if hint is not None:
+        page_meta["template_hint"] = hint
     result_id = persist_result(
         compiled,
         page_image=review_image,

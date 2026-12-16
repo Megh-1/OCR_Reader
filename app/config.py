@@ -351,6 +351,10 @@ GROW_MAX_LINES: int = int(os.environ.get("GROW_MAX_LINES", "6"))
 # was not read through a registration shift. Both off until measured (docs/template-extraction.md).
 TEMPLATE_COMBINE: bool = os.environ.get("TEMPLATE_COMBINE", "0") == "1"
 TEMPLATE_BOX_ASSOCIATION: bool = os.environ.get("TEMPLATE_BOX_ASSOCIATION", "0") == "1"
+# A page of a batch uploaded with a chosen template (type_hint) that fails that template's anchors is always marked "no_match" (Results,
+# "set aside"). In page_first mode the page engines read it as any unmatched page. When they cannot (page mode off, no engine answered) it is
+# refused today; with TEMPLATE_HINT_FALLBACK it is identified again as if no template had been chosen and read by whatever matches.
+TEMPLATE_HINT_FALLBACK: bool = os.environ.get("TEMPLATE_HINT_FALLBACK", "0") == "1"
 
 # Embedded text is the document's own characters, so there is no recognition
 # uncertainty to report and Module 7's confidence gate is satisfied by

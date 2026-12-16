@@ -94,3 +94,11 @@ def test_derived_fields_are_left_to_the_field_options():
                             from_field="nature_of_goods", extract_pattern=r"HS CODE:\s*(\d+)")]
     out = _assign(words, fields)
     assert set(out) == {"nature_of_goods"}
+
+
+def test_a_ruled_rectangle_far_larger_than_the_box_is_not_its_cell():
+    box = (0.10, 0.20, 0.20, 0.22)
+    assert box_assign.plausible_cell((0.08, 0.18, 0.25, 0.24), box) == (0.08, 0.18, 0.25, 0.24)
+    assert box_assign.plausible_cell((0.08, 0.18, 0.60, 0.24), box) is None  # half the page wide
+    assert box_assign.plausible_cell((0.08, 0.10, 0.25, 0.70), box) is None  # far above and below
+    assert box_assign.plausible_cell(None, box) is None

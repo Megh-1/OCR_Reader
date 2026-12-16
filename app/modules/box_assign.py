@@ -31,6 +31,7 @@ from app.modules.field_extraction import group_lines
 from app.modules.field_grounding import PageLayout
 from app.modules.page_layer import Box, PageLayer
 
+CELL_MAX_ABOVE, CELL_MAX_BELOW = 0.05, 0.15  # a ruled cell reaching further above / below its box (page fraction) is not taken as its cell
 DOWN_MAX_GAP_LINES = 1.5  # a following line of a multiline value starts at most this many line heights below the previous one
 DOWN_MIN_OVERLAP = 0.5  # and its run of words overlaps the box's column by at least this share of the run
 
@@ -72,6 +73,16 @@ def _overlap_of_word(word: Box, box: Box) -> float:
 
 def _span(boxes: Sequence[Box]) -> Box:
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def plausible_cell(cell: Optional[Box], box: Box) -> Optional[Box]:
+    """`cell` when it is the box's own cell: no more than GROW_MAX_X wider than the box on either side, CELL_MAX_ABOVE above and
+    CELL_MAX_BELOW below it. A scan's broken or doubled rulings can enclose a box in a rectangle half the page wide; that is not its cell."""
+    if cell is None:
+        return None
+    if cell[0] < box[0] - config.GROW_MAX_X or cell[2] > box[2] + config.GROW_MAX_X or cell[1] < box[1] - CELL_MAX_ABOVE or cell[3] > box[3] + CELL_MAX_BELOW:
+        return None
+    return cell
 
 
 def caption_groups(layer: PageLayer, fields: Sequence) -> list[frozenset[int]]:
@@ -206,7 +217,7 @@ def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]
     cells: dict[str, Optional[Box]] = {}
     for f in fields:
         box = boxes[f.id]
-        cell = layer.cell_around(box)
+        cell = plausible_cell(layer.cell_around(box), box)
         cells[f.id] = cell
         if cell is not None:
             limit = cell

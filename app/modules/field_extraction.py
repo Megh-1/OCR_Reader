@@ -427,7 +427,7 @@ def _assigned(fields: list[TemplateField], layer, fallback, reread=None) -> dict
             out[field.id] = FieldExtractionResult(field.id, a.value, list(a.confidences), a.confidence, 0, source, _record(a, "page_words"))
             continue
         if reread is not None:
-            read = reread(field, layer.cell_around(tuple(field.bbox)) or tuple(field.bbox))
+            read = reread(field, box_assign.plausible_cell(layer.cell_around(tuple(field.bbox)), tuple(field.bbox)) or tuple(field.bbox))
             if read is not None and read.raw_text.strip():
                 read.assignment = _record(a, "cell_reread")
                 out[field.id] = read

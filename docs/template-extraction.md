@@ -1,0 +1,186 @@
+# Template-guided extraction: page scan + template scan
+
+Branch `feat/template-guided-extraction`. The plan, stage by stage: a page word layer (Stage 1), box assignment with overflow
+(`app/modules/box_assign.py`, Stage 2), the template reader using it (Stage 3), the page engines and the template reader combined (Stage 4),
+approval (Stage 5), batches with a chosen template (Stage 6), the template designer (Stage 7) and the Review screen (Stage 8). Every new
+behaviour sits behind a config switch whose default is today's behaviour.
+
+Data rules: synthetic documents (`data/demo_50`) and the 8 real dev documents (`data/eval_real/dev`, labels not yet verified by a second
+person). The held-out test set is not used. Only counts are reported here, never document values.
+
+## Stage 0: baseline (main at 63aaac3, no code changes)
+
+How it was measured: the API and three workers on a scratch schema of the test database, `READER_MODE=template`, documents submitted as one
+batch with no type hint (`scripts/export_batch_json.py` for demo_50, `scripts/run_eval_real.py` for dev), causes by `scripts/loop_taxonomy.py`.
+The dev replay is `scripts/eval_configs.py` over the saved real Qwen3-VL and GLM-OCR reads.
+
+**Not measured: `page_first` on demo_50.** There are no saved Qwen3-VL / GLM-OCR reads for demo_50 and no GPU here; without its page engines
+`page_first` falls back to the template reader capped at spot check, so it adds nothing to the table below. Stages 4 and 5 are measured on the
+dev replay now, and on demo_50 once saved page-engine reads exist for it.
+
+### Template reader alone (crop), demo_50: 50 synthetic documents, 33 fields each
+
+| kind | fields | right | auto | wrong at auto | spot_check | review |
+|---|---|---|---|---|---|---|
+| digital | 792 | 608 | 0 | 0 | 653 | 139 |
+| photo | 264 | 16 | 0 | 0 | 29 | 169 |
+| scan | 594 | 92 | 0 | 0 | 140 | 421 |
+| all | 1650 | 716 | 0 | 0 | 822 | 729 |
+
+3 documents are refused at identification (all scans; their fields count as wrong). A page read by one reader is never `auto` (approval
+policy), so auto is 0 by design for the template reader on its own.
+
+Per field (all kinds):
+
+| field | right | auto | wrong at auto |
+|---|---|---|---|
+| accounting_information | 16/50 | 0 | 0 |
+| agent_iata_code | 14/50 | 0 | 0 |
+| agent_name | 20/50 | 0 | 0 |
+| airport_of_departure | 20/50 | 0 | 0 |
+| airport_of_destination | 18/50 | 0 | 0 |
+| awb_number | 31/50 | 0 | 0 |
+| carrier | 33/50 | 0 | 0 |
+| chargeable_weight | 26/50 | 0 | 0 |
+| charges_code | 25/50 | 0 | 0 |
+| consignee_address | 5/50 | 0 | 0 |
+| consignee_name | 8/50 | 0 | 0 |
+| currency | 21/50 | 0 | 0 |
+| declared_value_carriage | 22/50 | 0 | 0 |
+| declared_value_customs | 21/50 | 0 | 0 |
+| destination_code | 25/50 | 0 | 0 |
+| executed_date | 23/50 | 0 | 0 |
+| executed_place | 25/50 | 0 | 0 |
+| first_carrier_code | 24/50 | 0 | 0 |
+| flight_date | 23/50 | 0 | 0 |
+| gross_weight | 23/50 | 0 | 0 |
+| hs_code | 34/50 | 0 | 0 |
+| invoice_reference | 31/50 | 0 | 0 |
+| nature_of_goods | 32/50 | 0 | 0 |
+| pieces_rcp | 24/50 | 0 | 0 |
+| prepaid_weight_charge | 23/50 | 0 | 0 |
+| rate_charge | 26/50 | 0 | 0 |
+| rate_class | 23/50 | 0 | 0 |
+| shipper_address | 7/50 | 0 | 0 |
+| shipper_name | 10/50 | 0 | 0 |
+| total_charge | 25/50 | 0 | 0 |
+| total_other_charges_agent | 20/50 | 0 | 0 |
+| total_other_charges_carrier | 21/50 | 0 | 0 |
+| total_prepaid | 17/50 | 0 | 0 |
+
+### Causes, demo_50, template reader alone (`scripts/loop_taxonomy.py`)
+
+| cause | digital | scan | photo | all |
+|---|---|---|---|---|
+| ID | 0 | 33 | 66 | 99 |
+| PRE | 0 | 59 | 118 | 177 |
+| VAL | 103 | 21 | 3 | 127 |
+| GATE | 505 | 71 | 13 | 589 |
+| FMT | 2 | 17 | 0 | 19 |
+| ML | 16 | 5 | 0 | 21 |
+| LOC | 117 | 184 | 34 | 335 |
+| REC | 49 | 86 | 7 | 142 |
+| UNK | 0 | 118 | 23 | 141 |
+
+1,650 fields. The 47 identified documents re-read in-process gave the same values as the API (`values_match_api` 33 of 33 on each).
+GATE dominates because a single reader is never auto: these are right values held only by that rule. LOC (the value is not in the box it
+was read from) is 335 here; `docs/tesseract-baseline.md` reported 639 on an older version of the pipeline.
+
+### Which dev documents match which template
+
+All 8 dev documents are identified, none refused: 01, 02, 06, 08, 11, 12 as `air_waybill_bkk`; 09, 10 as `air_waybill`.
+
+### Template reader alone (crop), dev: 8 real documents
+
+| kind | docs | fields | right | auto | wrong at auto |
+|---|---|---|---|---|---|
+| digital | 4 | 132 | 110 | 0 | 0 |
+| scan | 4 | 132 | 28 | 0 | 0 |
+| all | 8 | 264 | 138 | 0 | 0 |
+
+No photographs in the dev split.
+
+| field | digital right | digital auto / wrong | scan right | scan auto / wrong |
+|---|---|---|---|---|
+| awb_number | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| carrier | 3/4 | 0 / 0 | 2/4 | 0 / 0 |
+| shipper_name | 4/4 | 0 / 0 | 0/4 | 0 / 0 |
+| shipper_address | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| consignee_name | 4/4 | 0 / 0 | 1/4 | 0 / 0 |
+| consignee_address | 4/4 | 0 / 0 | 0/4 | 0 / 0 |
+| agent_name | 4/4 | 0 / 0 | 2/4 | 0 / 0 |
+| agent_iata_code | 4/4 | 0 / 0 | 0/4 | 0 / 0 |
+| airport_of_departure | 4/4 | 0 / 0 | 0/4 | 0 / 0 |
+| airport_of_destination | 4/4 | 0 / 0 | 2/4 | 0 / 0 |
+| destination_code | 4/4 | 0 / 0 | 1/4 | 0 / 0 |
+| first_carrier_code | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| flight_date | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| currency | 4/4 | 0 / 0 | 0/4 | 0 / 0 |
+| charges_code | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| declared_value_carriage | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| declared_value_customs | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| accounting_information | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| pieces_rcp | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| gross_weight | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| rate_class | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| chargeable_weight | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| rate_charge | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| total_charge | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| nature_of_goods | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| hs_code | 3/4 | 0 / 0 | 4/4 | 0 / 0 |
+| invoice_reference | 3/4 | 0 / 0 | 4/4 | 0 / 0 |
+| prepaid_weight_charge | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| total_other_charges_agent | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| total_other_charges_carrier | 3/4 | 0 / 0 | 0/4 | 0 / 0 |
+| total_prepaid | 3/4 | 0 / 0 | 1/4 | 0 / 0 |
+| executed_date | 4/4 | 0 / 0 | 0/4 | 0 / 0 |
+| executed_place | 4/4 | 0 / 0 | 3/4 | 0 / 0 |
+| **all** | 110/132 | 0 / 0 | 28/132 | 0 / 0 |
+
+### Full pipeline, dev replay (Qwen3-VL + GLM-OCR + template reader)
+
+| kind | fields | right | auto | wrong at auto |
+|---|---|---|---|---|
+| digital | 132 | 119 | 67 | 0 |
+| scan | 132 | 109 | 18 | 0 |
+| all | 264 | 228 | **85** | **0** |
+
+With the template reads made by today's code (above) instead of the saved ones, the replay is the same: 85 auto, 0 wrong (Qwen3-VL +
+template reader alone: 70 auto, 0 wrong). Later stages compare against these.
+
+| field | digital right | digital auto / wrong | scan right | scan auto / wrong |
+|---|---|---|---|---|
+| awb_number | 4/4 | 0 / 0 | 4/4 | 1 / 0 |
+| carrier | 4/4 | 0 / 0 | 4/4 | 0 / 0 |
+| shipper_name | 4/4 | 3 / 0 | 4/4 | 0 / 0 |
+| shipper_address | 4/4 | 1 / 0 | 2/4 | 0 / 0 |
+| consignee_name | 4/4 | 4 / 0 | 4/4 | 1 / 0 |
+| consignee_address | 3/4 | 1 / 0 | 3/4 | 0 / 0 |
+| agent_name | 2/4 | 2 / 0 | 4/4 | 2 / 0 |
+| agent_iata_code | 4/4 | 4 / 0 | 3/4 | 0 / 0 |
+| airport_of_departure | 2/4 | 2 / 0 | 3/4 | 0 / 0 |
+| airport_of_destination | 4/4 | 1 / 0 | 4/4 | 0 / 0 |
+| destination_code | 1/4 | 0 / 0 | 2/4 | 0 / 0 |
+| first_carrier_code | 4/4 | 3 / 0 | 3/4 | 0 / 0 |
+| flight_date | 4/4 | 2 / 0 | 3/4 | 1 / 0 |
+| currency | 4/4 | 3 / 0 | 4/4 | 0 / 0 |
+| charges_code | 4/4 | 3 / 0 | 1/4 | 0 / 0 |
+| declared_value_carriage | 4/4 | 2 / 0 | 4/4 | 0 / 0 |
+| declared_value_customs | 4/4 | 3 / 0 | 4/4 | 0 / 0 |
+| accounting_information | 4/4 | 3 / 0 | 3/4 | 1 / 0 |
+| pieces_rcp | 4/4 | 4 / 0 | 4/4 | 0 / 0 |
+| gross_weight | 4/4 | 3 / 0 | 4/4 | 2 / 0 |
+| rate_class | 2/4 | 0 / 0 | 2/4 | 0 / 0 |
+| chargeable_weight | 4/4 | 3 / 0 | 4/4 | 3 / 0 |
+| rate_charge | 4/4 | 3 / 0 | 4/4 | 2 / 0 |
+| total_charge | 4/4 | 3 / 0 | 4/4 | 1 / 0 |
+| nature_of_goods | 3/4 | 3 / 0 | 1/4 | 0 / 0 |
+| hs_code | 3/4 | 2 / 0 | 1/4 | 1 / 0 |
+| invoice_reference | 3/4 | 0 / 0 | 3/4 | 0 / 0 |
+| prepaid_weight_charge | 4/4 | 1 / 0 | 4/4 | 0 / 0 |
+| total_other_charges_agent | 4/4 | 1 / 0 | 3/4 | 1 / 0 |
+| total_other_charges_carrier | 4/4 | 1 / 0 | 4/4 | 1 / 0 |
+| total_prepaid | 4/4 | 4 / 0 | 4/4 | 1 / 0 |
+| executed_date | 4/4 | 2 / 0 | 4/4 | 0 / 0 |
+| executed_place | 4/4 | 0 / 0 | 4/4 | 0 / 0 |
+| **all** | 119/132 | 67 / 0 | 109/132 | 18 / 0 |

@@ -139,3 +139,21 @@ def test_a_turned_page_is_associated_in_the_upright_pages_coordinates(real_words
     x0, y0, _x1, _y1 = gross.association["value_boxes"][0]
     assert abs(x0 - VALUES["gross_weight"][1]) < 0.02 and abs(y0 - VALUES["gross_weight"][2]) < 0.02  # where the upright page prints it
     assert total.grounded is True and total.agreed is True and total.field_associated is False and total.approval_tier == "spot_check"
+
+
+@pytest.mark.parametrize("turn", [0, 90])
+def test_a_gross_weight_read_from_the_chargeable_weight_box_is_not_approved(real_words, monkeypatch, turn):
+    """Both fake engines copy the chargeable weight into the gross weight. The value is on the page and they agree; Tesseract's words show it
+    under the wrong heading, so it is held, while the chargeable weight itself is approved."""
+    values = {"gross_weight": VALUES["chargeable_weight"][0], "chargeable_weight": VALUES["chargeable_weight"][0]}
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", values), _read("page_b", values)])
+    buf = io.BytesIO()
+    _form_page().rotate(turn, expand=True, fillcolor="white").save(buf, "PNG")
+
+    page = pipeline.process_page(buf.getvalue(), 0, None)
+
+    gross, chargeable = page.result.fields["gross_weight"], page.result.fields["chargeable_weight"]
+    assert gross.grounded is True and gross.agreed is True  # value presence and agreement alone would have approved it
+    assert gross.field_associated is False and gross.approval_tier == "spot_check"
+    assert gross.association["reason"] == "value_in_another_field" and "value_in_another_field" in gross.reasons
+    assert chargeable.field_associated is True and chargeable.approval_tier == "auto", chargeable.reasons

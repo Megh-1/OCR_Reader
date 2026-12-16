@@ -15,3 +15,6 @@ tests/fixtures/
 
 # generated synthetic documents
 data/
+
+# Phase B Kaggle results: values read from real waybills
+phase_b_*.zip

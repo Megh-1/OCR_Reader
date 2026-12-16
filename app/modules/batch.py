@@ -43,7 +43,7 @@ from app.config import (
     MAX_UPLOAD_BYTES,
 )
 from app.db import SessionLocal
-from app.modules import audit
+from app.modules import audit, page_pipeline
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
@@ -366,8 +366,30 @@ def process_batch_document(document_id: int) -> None:
         raise
 
 
+class InferenceUnavailable(RuntimeError):
+    """No configured page engine answers: retry the whole document later rather than write a read made without them."""
+
+
+def _check_inference() -> None:
+    """
+    Before any page is read: if page mode is on and none of its engines answers, and RQ will retry this job, raise so it does.
+    On the last attempt (or outside a worker) the document is read without them: the template path's values are capped at
+    spot_check (pipeline.py) and an unmatched page goes to a person, so the AWB is needs_review and nothing is auto.
+    """
+    if not page_pipeline.enabled():
+        return
+    specs = page_pipeline.configured_specs()
+    if not specs or page_pipeline.engines_reachable(specs):
+        return
+    job = get_current_job()
+    if job is not None and job.should_retry:
+        raise InferenceUnavailable(f"inference_unavailable: no page engine answers ({', '.join(sorted({s.url for s in specs}))})")
+    log.warning("no page engine answers and no retry is left: reading without them; nothing on this document can be auto")
+
+
 def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str], owner: Optional[str] = None) -> None:
     pages, metadata, text_layers = prepare_document(payload, filename, type_hint)
+    _check_inference()  # after ingestion (a bad file fails for good), before any page writes a result
 
     with SessionLocal() as session:
         done = list((session.get(BatchDocumentRecord, document_id).result or {}).get("pages", []))

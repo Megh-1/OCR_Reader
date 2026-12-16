@@ -17,7 +17,8 @@ pipeline knows. A registry or file that cannot be used is `ReaderUnavailable`, n
 
 What a registry cannot do: a different model still has its own best wording of the question. The prompts are the ones the shipped
 adapter was trained on (waybill.py); an engine that needs others is a prompt change measured with scripts/evaluate_reader.py first.
-Secrets stay out of the file: use `token_env`, the name of an environment variable.
+Secrets stay out of the file: use `token_env`, the name of an environment variable. `url_env` likewise names a variable that, when set and
+non-empty, replaces `url`, so one file serves every deployment (e.g. OLLAMA_URL, docs/deployment.md).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ import os
 from pathlib import Path
 from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app import config
 from app.modules.vlm_reader.client import ReaderClient, ReaderUnavailable
@@ -45,6 +46,7 @@ class EngineSpec(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,40}$")
     kind: Literal["tesseract", "text_layer", "openai_compatible", "service", "existing_service"]
     url: str = ""
+    url_env: str = ""  # name of an environment variable that, when set and non-empty, replaces `url`
     model: str = ""  # openai_compatible: the model name the server serves
     token_env: str = ""  # name of the environment variable holding the bearer token
     timeout_s: Optional[float] = Field(default=None, gt=0)
@@ -56,6 +58,13 @@ class EngineSpec(BaseModel):
     role: Literal["crop", "page"] = "crop"  # crop: reads template-guided crops (this module); page: reads a whole page with no template (app/modules/page_reader.py)
     prompt_style: Literal["schema", "skeleton"] = "schema"  # page engines: the question as a JSON-schema task, or as the field skeleton OCR parsers (GLM-OCR) are trained on
     prompt_file: str = ""  # JSON {"party": ..., "goods": ..., "single": ...}: this engine's own wording of the questions (waybill.py has the shipped ones)
+
+    @model_validator(mode="after")
+    def _url_from_env(self) -> EngineSpec:
+        # Resolved once, when the registry is read: every consumer (crop clients, page reader, health probe) sees one URL.
+        if self.url_env and os.environ.get(self.url_env, "").strip():
+            self.url = os.environ[self.url_env].strip().rstrip("/")
+        return self
 
     @property
     def is_reader(self) -> bool:

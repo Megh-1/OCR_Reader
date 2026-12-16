@@ -46,6 +46,7 @@ class Assignment:
     flags: set[str] = dc_field(default_factory=set)  # overflow_left/right/down, cell_bounded, contested
     source: str = "text_layer"  # "text_layer" | "ocr"
     confidences: list[float] = dc_field(default_factory=list)
+    contested_boxes: list[Box] = dc_field(default_factory=list)  # words this field reached that went to no field
 
     @property
     def confidence(self) -> float:
@@ -254,7 +255,7 @@ def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]
         out[f.id] = Assignment(
             field_id=f.id, value=" ".join(words[i].text for i in chosen), words=chosen, word_boxes=[words[i].box for i in chosen],
             drawn_box=box, grown_box=_span([words[i].box for i in chosen]) if chosen else None, flags=flags, source=layer.source,
-            confidences=[words[i].conf for i in chosen],
+            confidences=[words[i].conf for i in chosen], contested_boxes=[words[i].box for i in sorted(contested[f.id])],
         )
     return out
 

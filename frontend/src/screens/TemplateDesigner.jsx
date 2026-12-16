@@ -22,6 +22,7 @@ import {
   listTemplates,
   listTemplateVersions,
   resultImageUrl,
+  testTemplateAssign,
 } from '@/api';
 import CheckEditor from '@/components/CheckEditor';
 import { EmptyState, PageHeader } from '@/components/bits';
@@ -167,8 +168,53 @@ export default function TemplateDesigner() {
   );
 
   // A box's bbox is relative to the image it was drawn on - never carried onto another image.
+  // "Test on sample": what each drawn field box reads on this image with the template scan (app/modules/box_assign.py), drawn over it.
+  const [preview, setPreview] = useState(null);
+  const previewObjsRef = useRef([]);
+
+  function clearPreview() {
+    const canvas = fabricCanvasRef.current;
+    for (const o of previewObjsRef.current) canvas?.remove(o);
+    previewObjsRef.current = [];
+    canvas?.requestRenderAll();
+    setPreview(null);
+  }
+
+  async function testOnSample() {
+    const canvas = fabricCanvasRef.current;
+    const image = imageRef.current;
+    if (!canvas || !image || !imageUrl) return;
+    clearPreview();
+    const fieldsToTest = [];
+    for (const b of boxes) {
+      const rect = rectsRef.current.get(b.id);
+      if (b.type !== 'field' || !rect || b.fromField) continue;
+      fieldsToTest.push({ id: b.fieldId, label: b.label, bbox: rectToRelativeBBox(rect, image), multiline: Boolean(b.multiline) });
+    }
+    setPreview({ status: 'running' });
+    try {
+      const blob = await (await fetch(imageUrl, { credentials: 'same-origin' })).blob();
+      const out = await testTemplateAssign(blob, fieldsToTest);
+      const add = (bbox, style) => {
+        const r = new Rect({ ...relativeBBoxToRect(bbox, image), originX: 'left', originY: 'top', selectable: false, evented: false, ...style });
+        canvas.add(r);
+        previewObjsRef.current.push(r);
+      };
+      for (const f of Object.values(out.fields)) {
+        if (f.grown_box) add(f.grown_box, { fill: 'transparent', stroke: '#2563eb', strokeWidth: 2, strokeDashArray: [6, 4] });
+        for (const w of f.words) if (w.overflow) add(w.box, { fill: 'rgba(245, 158, 11, 0.35)', stroke: 'rgba(245, 158, 11, 0.9)', strokeWidth: 1 });
+        for (const c of f.contested) add(c, { fill: 'rgba(220, 38, 38, 0.35)', stroke: 'rgba(220, 38, 38, 0.9)', strokeWidth: 1 });
+      }
+      canvas.requestRenderAll();
+      setPreview({ status: 'done', ...out });
+    } catch (err) {
+      setPreview({ status: 'error', messages: errorLines(err) });
+    }
+  }
+
   function switchImage(url) {
     if (uploadedUrlRef.current && url !== uploadedUrlRef.current) URL.revokeObjectURL(uploadedUrlRef.current);
+    clearPreview();
     rectsRef.current = new Map();
     labelsRef.current = new Map();
     setBoxes([]);
@@ -638,6 +684,32 @@ export default function TemplateDesigner() {
                 <Save /> {save.status === 'saving' ? 'Saving…' : `Save v${nextVersion}`}
               </Button>
             </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" disabled={!imageUrl || fields.length === 0 || preview?.status === 'running'} onClick={testOnSample}
+                title="Read the sample with these boxes, as the template scan will: blue dashes = what each field reads, amber = read past its box, red = two boxes reach it">
+                {preview?.status === 'running' ? 'Testing…' : 'Test on sample'}
+              </Button>
+              {preview && preview.status !== 'running' && (
+                <Button variant="ghost" size="sm" onClick={clearPreview}>
+                  Clear test
+                </Button>
+              )}
+            </div>
+            {preview?.status === 'error' && <p className="text-xs text-danger">{preview.messages?.join(' ')}</p>}
+            {preview?.status === 'done' && (
+              <ul aria-label="What each field reads on the sample" className="flex max-h-48 flex-col gap-1 overflow-y-auto text-xs">
+                {Object.entries(preview.fields).map(([fid, f]) => (
+                  <li key={fid} className="flex flex-col">
+                    <span className="font-mono text-foreground">
+                      {fid}
+                      {f.flags.some((x) => x.startsWith('overflow')) && <span className="ml-1 text-warning">· read past its box</span>}
+                      {f.flags.includes('contested') && <span className="ml-1 text-danger">· contested</span>}
+                    </span>
+                    <span className="truncate text-foreground-secondary" title={f.value}>{f.value || '(nothing)'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <label className="flex cursor-pointer items-start gap-2 text-xs text-foreground-secondary">
               <input type="checkbox" className="mt-1 size-4 accent-primary" checked={hintOnly} onChange={(e) => setHintOnly(e.target.checked)} />
               <span>
@@ -920,6 +992,10 @@ function FieldRow({ box, selected, onSelect, onChange, onDelete }) {
           {!box.validationRegex && !box.checksum && !box.validator && (
             <p className="col-span-2 text-xs text-warning">Without a format rule, every read of this field goes to a spot check and is never approved automatically.</p>
           )}
+          <label className="col-span-2 flex cursor-pointer items-center gap-2 text-xs text-foreground">
+            <input type="checkbox" className="size-4 accent-primary" checked={Boolean(box.multiline)} onChange={(e) => onChange({ multiline: e.target.checked })} />
+            The value can run over several lines (an address, a description)
+          </label>
           <Button variant="ghost" size="sm" className="col-span-2 justify-self-start text-danger hover:text-danger-hover" onClick={onDelete}>
             <Trash2 /> Delete box <Kbd>Del</Kbd>
           </Button>

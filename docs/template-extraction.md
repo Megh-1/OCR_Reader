@@ -445,3 +445,13 @@ read it: it was refused with a new-template request. Now:
 
 The v1 API and the JSON export are unchanged (decided: Results only). Approval is unchanged; tests cover a mixed batch
 (`tests/test_template_hint.py`).
+
+## Stage 7: template designer
+
+* Each field has a "value can run over several lines" checkbox (`multiline`), kept on save with every other attribute (validator, checksum,
+  from_field, extract_pattern, squash_spaces, optional).
+* "Test on sample" sends the boxes being drawn and the sample image to `POST /templates/test-assign` (access rule `templates:write`;
+  nothing is stored), which runs the page word layer and `box_assign` on the sample. The designer draws each field's grown region (blue
+  dashes), the words read past the drawn box (amber) and words two boxes both reach (red), and lists what each field reads.
+* Checked in the browser on a synthetic demo_50 page at 200 dpi with the `air_waybill_bkk` boxes: 17 of 31 boxed fields read, 2 contested.
+  The page-wide Tesseract read misses small print, as Stage 3 found for scans; a 120 dpi sample read far less.

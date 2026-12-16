@@ -141,7 +141,7 @@ def test_a_turned_page_is_associated_in_the_upright_pages_coordinates(real_words
     assert total.grounded is True and total.agreed is True and total.field_associated is False and total.approval_tier == "spot_check"
 
 
-@pytest.mark.parametrize("turn", [0, 90])
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
 def test_a_gross_weight_read_from_the_chargeable_weight_box_is_not_approved(real_words, monkeypatch, turn):
     """Both fake engines copy the chargeable weight into the gross weight. The value is on the page and they agree; Tesseract's words show it
     under the wrong heading, so it is held, while the chargeable weight itself is approved."""

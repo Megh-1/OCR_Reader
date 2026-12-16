@@ -1,0 +1,96 @@
+# Backend tests and frontend build on every pull request, and on every push to main (a branch with a PR is already covered by the
+# PR's run, so pushing to it does not run the suite twice).
+#
+# Synthetic data and mocked inference only: tests/fixtures/ and data/ (real documents) are not in git, so the tests that
+# need them skip; nothing here reaches a GPU or a model server. The only credential is the throwaway password of the
+# job's own Postgres container, which lives for the length of the run.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: idp
+          POSTGRES_PASSWORD: ci-throwaway
+          POSTGRES_DB: idp_pipeline_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U idp -d idp_pipeline_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://idp:ci-throwaway@localhost:5432/idp_pipeline_test
+      REDIS_URL: redis://localhost:6379/0
+      # AUTH_DISABLED is deliberately unset: the app runs with authentication on, as in production. The API tests
+      # switch it off per test (tests/conftest.py), and tests/test_auth.py and the auth cases switch it back on.
+      OMP_THREAD_LIMIT: "1"  # Tesseract is far slower when its OpenMP threads contend on a small runner
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Tesseract (eng, osd) and libmagic
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd libmagic1
+          tesseract --version | head -1
+          tesseract --list-langs
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+
+      - name: Install pinned Python dependencies
+        run: python -m pip install -r requirements-lock.txt
+
+      - name: Migrations
+        run: alembic upgrade head
+
+      - name: Seed templates
+        run: python scripts/seed_templates.py
+
+      - name: Tests
+        run: python -m pytest -q -p no:cacheprovider -rfs --durations=15
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"  # as frontend/Dockerfile
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

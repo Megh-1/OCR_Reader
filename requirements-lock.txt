@@ -1,0 +1,278 @@
+# Pinned versions of requirements-dev.txt (which includes requirements.txt) for every platform: CI and laptops install
+# this file. Regenerate after changing either input:
+#   uv pip compile requirements-dev.txt --universal --python-version 3.13 -o requirements-lock.txt
+# Install / bring a venv in line:  uv pip sync requirements-lock.txt   (or: pip install -r requirements-lock.txt)
+alembic==1.20.1
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+annotated-doc==0.0.7
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fastapi
+annotated-types==0.8.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pydantic
+anyio==4.16.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fastapi
+    #   httpx
+    #   starlette
+    #   watchfiles
+certifi==2026.11.20
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   httpcore
+    #   httpx
+click==8.5.1
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   rq
+    #   uvicorn
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pytest
+croniter==7.0.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   rq
+faker==40.69.0
+    # via -r requirements-dev.txt
+fakeredis==2.41.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+fastapi==0.168.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+flatbuffers==26.12.11
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   onnxruntime
+h11==0.16.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   httpcore
+    #   uvicorn
+httpcore==1.0.9
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   httpx
+httptools==0.9.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   uvicorn
+httpx==0.29.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+idna==3.22
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   anyio
+    #   httpx
+iniconfig==2.3.1
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pytest
+lupa==2.8
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fakeredis
+mako==1.4.3
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   alembic
+markupsafe==3.0.4
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   mako
+networkx==3.7
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+numpy==2.5.5
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+    #   onnxruntime
+    #   opencv-python-headless
+    #   pymupdf
+onnxruntime==1.32.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+opencv-python-headless==5.1.0.95
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+opentelemetry-api==1.46.1
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fastapi
+packaging==26.4
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   onnxruntime
+    #   pytesseract
+    #   pytest
+pillow==13.0.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+    #   pytesseract
+pluggy==1.7.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pytest
+protobuf==7.37.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   onnxruntime
+psutil==7.2.2
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+psycopg==3.3.10
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+psycopg-binary==3.3.10 ; implementation_name != 'pypy'
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   psycopg
+pydantic==2.14.4
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+    #   fastapi
+pydantic-core==2.50.5
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pydantic
+pygments==2.21.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pytest
+pymupdf==2.2
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+    #   pymupdf-layout
+    #   pymupdf4llm
+pymupdf-layout==2.2
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+    #   pymupdf4llm
+pymupdf4llm==2.2
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+    #   pymupdf-layout
+pytesseract==0.3.13
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+pytest==9.2.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+python-dateutil==4.0.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   croniter
+python-dotenv==1.2.4
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   uvicorn
+python-magic==0.4.27 ; sys_platform != 'win32'
+    # via -r requirements.txt
+python-magic-bin==0.4.14 ; sys_platform == 'win32'
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+python-multipart==0.0.34
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+pyyaml==6.0.4
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+    #   uvicorn
+rapidfuzz==3.14.7
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+redis==8.2.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+    #   fakeredis
+    #   rq
+rq==3.1.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+ruff==0.17.7
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements-dev.txt
+sortedcontainers==2.4.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fakeredis
+sqlalchemy==2.1.10
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+    #   alembic
+starlette==1.10.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fastapi
+tabulate==0.10.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   pymupdf
+typing-extensions==4.16.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   alembic
+    #   anyio
+    #   fastapi
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   sqlalchemy
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   fastapi
+    #   pydantic
+tzdata==2026.6
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   faker
+    #   psycopg
+    #   python-dateutil
+uvicorn==0.56.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   -r requirements.txt
+uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+    # via uvicorn
+watchfiles==1.3.0
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   uvicorn
+websockets==17.4
+    # via
+    #   -c C:/Users/Hitansh/AppData/Local/Temp/claude/ci/venv-freeze.txt
+    #   uvicorn

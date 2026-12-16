@@ -38,7 +38,7 @@ TRUTH_FILE = REAL_CARD.with_name("truth.json")
 TRUTH = json.loads(TRUTH_FILE.read_text(encoding="utf-8")) if TRUTH_FILE.exists() else {}
 
 needs_real_card = pytest.mark.skipif(
-    not REAL_CARD.exists() and REAL_CARD.with_name('truth.json').exists(), reason="real card photo not present (personal data, not committed)"
+    not (REAL_CARD.exists() and TRUTH_FILE.exists()), reason="real card photo not present (personal data, not committed)"
 )
 
 

@@ -23,6 +23,15 @@ Every field has a risk level (`eligibility.risk_level`):
 * **Standard**: everything else (carrier, agent IATA code, flight date, rate class, HS code, invoice reference, executed date and place).
   Need a validator; carrier has one when the airline code in a mod-7-valid AWB number confirms it.
 
+## Validator types (`app/modules/validators.py`)
+
+A template field may name a reusable validator type (`validator`), independent of the document type, so an invoice can use the same ones:
+`iata_airport` (a code on the bundled OurAirports list, a bracketed listed code, or an exact listed airport or city name; partial names
+fail), `date` (a real calendar date in the forms trade documents print), `amount_or_nvd` (NVD, NCV, NVC or an amount) and `hs_code`
+(digits and dots, 6-10 digits). A failure is a rule finding, so the field goes to review. The air waybill also checks that the
+destination code and the airport of destination name the same airport or city; disagreement flags both. The airport list is
+`app/reference/iata_airports.csv` (public domain; source and date in its header).
+
 Anything else is `spot_check`, or `review` when a rule fails or the readers disagree. Every missing condition is named in the field's
 `reasons`. `grounded` (the value is somewhere on the page) and `field_associated` (it is this field's) are stored separately.
 

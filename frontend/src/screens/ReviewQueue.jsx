@@ -496,6 +496,10 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
   const checks = [
     { label: 'Format rule', state: p.reasons?.includes('format_invalid') ? 'fail' : regex },
     { label: 'Check digit', state: p.reasons?.includes('check_digit_invalid') ? 'fail' : field?.checksum ? 'pass' : 'none' },
+    ...(field?.validator
+      ? [{ label: `Validator (${field.validator})`,
+           state: p.reasons?.some((r) => ['airport_not_listed', 'date_invalid', 'amount_or_nvd_invalid', 'hs_code_invalid'].includes(r)) ? 'fail' : 'pass' }]
+      : []),
     {
       label: field ? `Minimum confidence (${Math.round(field.confidence_floor * 100)})` : 'Minimum confidence',
       state: p.reasons?.includes('low_confidence') ? 'fail' : 'pass',

@@ -71,7 +71,7 @@ def confirmed_by_checks(outcomes: Iterable[CheckOutcome], rule_findings: dict[st
 
 
 def has_suitable_validator(field, check_confirmed: frozenset[str]) -> bool:
-    if field.checksum is not None:
+    if field.checksum is not None or getattr(field, "validator", None) is not None:
         return True
     if field.id in FREE_TEXT_FIELDS:
         return field.id in check_confirmed

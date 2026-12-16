@@ -64,8 +64,9 @@ AIRLINES = [
     ("098", "AIR INDIA", "AI"), ("020", "LUFTHANSA", "LH"),
 ]
 AIRPORTS = [
-    ("BANGALORE", "BLR"), ("MUMBAI", "BOM"), ("DELHI", "DEL"), ("CHENNAI", "MAA"), ("HYDERABAD", "HYD"),
-    ("DUBAI", "DXB"), ("DOHA", "DOH"), ("SINGAPORE", "SIN"), ("LONDON", "LHR"), ("FRANKFURT", "FRA"),
+    # City names as the bundled airport list spells them (app/reference/iata_airports.csv), so a generated page passes its own checks.
+    ("BENGALURU", "BLR"), ("MUMBAI", "BOM"), ("NEW DELHI", "DEL"), ("CHENNAI", "MAA"), ("HYDERABAD", "HYD"),
+    ("DUBAI", "DXB"), ("DOHA", "DOH"), ("SINGAPORE", "SIN"), ("LONDON", "LHR"), ("FRANKFURT AM MAIN", "FRA"),
     ("AMSTERDAM", "AMS"), ("ISTANBUL", "IST"), ("PARIS", "CDG"), ("NEW YORK", "JFK"), ("HONG KONG", "HKG"),
 ]
 GOODS = [
@@ -113,7 +114,7 @@ def make_values(rng: random.Random, fake: Faker, varied: bool = False) -> dict:
         "shipper_name": clean(fake.company()), "shipper_address": party_lines(3),
         "consignee_name": clean(fake.company()), "consignee_address": party_lines(4),
         "agent_name": clean(fake.company()),
-        "agent_iata_code": f"{rng.randrange(10, 99)}/{rng.randrange(1, 99):02d}/{rng.randrange(1000, 9999):04d}",
+        "agent_iata_code": f"{rng.randrange(10, 99)}/{rng.randrange(1, 10):02d}/{rng.randrange(1000, 9999):04d}",  # IATA: one digit in the middle, printed 0N
         "airport_of_departure": f"{o_city} ({o_code})", "airport_of_destination": d_city, "destination_code": d_code,
         "first_carrier_code": code, "flight_date": f"{code}{rng.randrange(1, 9999):04d}/{day:02d}{MONTHS[month]}",
         "currency": rng.choice(CURRENCIES), "charges_code": charges,

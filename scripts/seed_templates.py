@@ -97,6 +97,21 @@ BITS_GOA_ID_CARD = TemplateIn(
 # and distorted renderings, not what a human reads off the form.
 _AWB_FLOOR = 0.60  # photographed forms read lower than a flat scan; see notes below
 
+# Formats as printed on an IATA air waybill (Resolution 600a layout), not just on the documents we hold.
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+_MON = r"(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)"
+# Requested Flight/Date: airline designator (two letters, or a letter and a digit either way round), flight number of 1-4 digits with an
+# optional operational suffix, then the day ("EK123/14", "EK0123/14MAR", "EK 123 /14", "6E1234/03") or a full date ("EK 0123 14/03/2025").
+FLIGHT_DATE = (
+    rf"^(?:[A-Z]{{2}}|[A-Z]\d|\d[A-Z]) ?\d{{1,4}}[A-Z]? ?"
+    rf"(?:/ ?{_DAY} ?{_MON}?|(?:/ ?| ){_DAY}/(?:0?[1-9]|1[0-2])/\d{{4}})$"
+)
+AIRPORT_NAME = r"^(?=.{3,50}$)[^\W\d_](?:[^\W\d_]|[ .,'()/-])*$"
+AGENT_IATA_CODE = r"^\d{2}[- /]?0?\d[- /]?\d{4}(?:[- /]?\d)?(?:[- /]?\d{3,4}(?: ?\d)?)?$"
+# IATA rate classes: M minimum, N normal, Q quantity, C specific commodity, R reduction, S surcharge, B basic, K rate per kilogram,
+# U ULD basic, E ULD additional, X ULD additional information, Y ULD discount, W weight increase.
+RATE_CLASS = r"^[MNQCRSBKUEXYW]$"
+
 # Cross-field checks (app/modules/checks.py). Each one is a fact about air waybills, not about the
 # one reference document, and each only ADDS caution: a failure flags every field it names.
 _AWB_CHECKS = [
@@ -111,7 +126,12 @@ _AWB_CHECKS = [
     TemplateCheck(
         id="flight_prefix_matches_first_carrier", label="Flight prefix = first carrier code",
         kind="equal", inputs=["flight_date", "first_carrier_code"],
-        patterns={"flight_date": r"^([A-Z0-9]{2})\d{1,4}/"},
+        patterns={"flight_date": r"^([A-Z0-9]{2}) ?\d{1,4}[A-Z]? ?[/ ]"},
+    ),
+    # The destination code (box "To") and the printed airport of destination name the same airport or city.
+    TemplateCheck(
+        id="destination_code_matches_airport", label="Destination code = airport of destination",
+        kind="same_airport", inputs=["destination_code", "airport_of_destination"],
     ),
     TemplateCheck(
         id="currency_is_iso_4217", label="Currency is a real ISO 4217 code",
@@ -209,16 +229,21 @@ AIR_WAYBILL = TemplateIn(
         # drops from 0.317 to 0.078, the agent name's own words stay at 0.993 (barely down from 1.000).
         {"id": "agent_name", "label": "Issuing Agent", "bbox": [0.1013, 0.2304, 0.3663, 0.2473],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+        # IATA agent numeric code: 7 digits (printed NN-N NNNN), optionally its check digit, optionally a 3-4 digit CASS/branch suffix
+        # ("14-3 4567", "14-3-4567 8", "14-3 4567 0001", "14-3 4567/0001", "14/03/4567"). Letters, a two-digit middle group and too few
+        # digits fail. Known limit: a dd/mm/yyyy date with a month of 01-09 has the same shape as "14/03/4567" and passes this rule.
         {"id": "agent_iata_code", "label": "Agent IATA Code", "bbox": [0.1095, 0.2898, 0.2073, 0.3099],
-         "data_type": "string", "validation_regex": r"^[\d/\-]{6,20}$", "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": AGENT_IATA_CODE, "confidence_floor": _AWB_FLOOR},
 
         # --- routing --------------------------------------------------------
+        # An airport is printed as a name or city, often with its country or a bracketed IATA code ("DUBAI, UAE", "BANGALORE (BLR)",
+        # "DAR-ES-SALAAM"). The format admits only that shape; the iata_airport validator decides whether it names a real airport.
         {"id": "airport_of_departure", "label": "Airport of Departure", "bbox": [0.1095, 0.3213, 0.2581, 0.3415],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": AIRPORT_NAME, "validator": "iata_airport", "confidence_floor": _AWB_FLOOR},
         {"id": "airport_of_destination", "label": "Airport of Destination", "bbox": [0.098, 0.3819, 0.1535, 0.4013],
-         "data_type": "string", "validation_regex": r"^[A-Za-z .]{3,30}$", "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": AIRPORT_NAME, "validator": "iata_airport", "confidence_floor": _AWB_FLOOR},
         {"id": "destination_code", "label": "Destination Code", "bbox": [0.0997, 0.3504, 0.1409, 0.3705],
-         "data_type": "string", "validation_regex": r"^[A-Z]{3}$", "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": r"^[A-Z]{3}$", "validator": "iata_airport", "confidence_floor": _AWB_FLOOR},
         {"id": "first_carrier_code", "label": "First Carrier", "bbox": [0.1422, 0.3504, 0.1714, 0.3705],
          "data_type": "string", "validation_regex": r"^[A-Z0-9]{2}$", "confidence_floor": _AWB_FLOOR},
         # Carrier designator, 4-digit flight number, "/", day, month: "EK0999/27FEB". The only wrong value Module 7
@@ -229,7 +254,7 @@ AIR_WAYBILL = TemplateIn(
         # 6E or an unpadded "EK999" is flagged, not misread - widen it in a new version when a real waybill shows one.
         {"id": "flight_date", "label": "Flight / Date", "bbox": [0.3072, 0.3819, 0.4148, 0.4005],
          "data_type": "string",
-         "validation_regex": r"^[A-Z]{2}\d{4}/(0[1-9]|[12]\d|3[01])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)$",
+         "validation_regex": FLIGHT_DATE,
          "confidence_floor": _AWB_FLOOR},
 
         # --- charge declarations --------------------------------------------
@@ -238,9 +263,9 @@ AIR_WAYBILL = TemplateIn(
         {"id": "charges_code", "label": "Charges Code", "bbox": [0.5637, 0.3504, 0.5913, 0.3705],
          "data_type": "string", "validation_regex": r"^[A-Z]{2}$", "confidence_floor": _AWB_FLOOR},
         {"id": "declared_value_carriage", "label": "Declared Value for Carriage", "bbox": [0.6895, 0.3504, 0.7317, 0.3705],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "validator": "amount_or_nvd", "confidence_floor": _AWB_FLOOR},
         {"id": "declared_value_customs", "label": "Declared Value for Customs", "bbox": [0.8366, 0.3504, 0.8777, 0.3705],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "validator": "amount_or_nvd", "confidence_floor": _AWB_FLOOR},
         {"id": "accounting_information", "label": "Accounting Information", "bbox": [0.5343, 0.2304, 0.6797, 0.2506],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
 
@@ -250,7 +275,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "gross_weight", "label": "Gross Weight", "bbox": [0.1422, 0.4981, 0.1706, 0.5182],
          "data_type": "string", "validation_regex": r"^[\d.,]{1,10}$", "confidence_floor": _AWB_FLOOR},
         {"id": "rate_class", "label": "Rate Class", "bbox": [0.2444, 0.4981, 0.2657, 0.5182],
-         "data_type": "enum", "validation_regex": r"^[A-Z]$", "confidence_floor": _AWB_FLOOR},
+         "data_type": "enum", "validation_regex": RATE_CLASS, "confidence_floor": _AWB_FLOOR},
         {"id": "chargeable_weight", "label": "Chargeable Weight", "bbox": [0.3546, 0.4981, 0.3831, 0.5182],
          "data_type": "string", "validation_regex": r"^[\d.,]{1,10}$", "confidence_floor": _AWB_FLOOR},
         {"id": "rate_charge", "label": "Rate / Charge", "bbox": [0.4526, 0.4981, 0.4904, 0.5182],
@@ -260,7 +285,7 @@ AIR_WAYBILL = TemplateIn(
         {"id": "nature_of_goods", "label": "Nature and Quantity of Goods", "bbox": [0.7092, 0.4943, 0.956, 0.5129],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
         {"id": "hs_code", "label": "HS Code", "bbox": [0.705, 0.516, 0.862, 0.538],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "validator": "hs_code", "confidence_floor": _AWB_FLOOR},
         {"id": "invoice_reference", "label": "Invoice Reference", "bbox": [0.705, 0.529, 0.885, 0.551],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
 
@@ -276,7 +301,7 @@ AIR_WAYBILL = TemplateIn(
 
         # --- execution ------------------------------------------------------
         {"id": "executed_date", "label": "Executed On (Date)", "bbox": [0.4363, 0.9123, 0.5418, 0.9324],
-         "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
+         "data_type": "string", "validation_regex": None, "validator": "date", "confidence_floor": _AWB_FLOOR},
         {"id": "executed_place", "label": "Executed At (Place)", "bbox": [0.6225, 0.9123, 0.7242, 0.9324],
          "data_type": "string", "validation_regex": None, "confidence_floor": _AWB_FLOOR},
     ],

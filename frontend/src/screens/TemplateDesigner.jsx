@@ -210,6 +210,7 @@ export default function TemplateDesigner() {
           // Not editable here, but it must survive a load-and-save: every field is rebuilt from
           // this state, so anything not carried is silently dropped from the new version.
           checksum: f.checksum ?? null,
+          validator: f.validator ?? null,
           // Same for the read options (a derived field, a pattern, a space-squash, an optional blank).
           fromField: f.from_field ?? null,
           extractPattern: f.extract_pattern ?? null,
@@ -489,6 +490,7 @@ export default function TemplateDesigner() {
           validation_regex: b.validationRegex || null,
           confidence_floor: Number(b.confidenceFloor),
           checksum: b.checksum ?? null,
+          validator: b.validator ?? null,
           from_field: b.fromField ?? null,
           extract_pattern: b.extractPattern ?? null,
           squash_spaces: Boolean(b.squashSpaces),
@@ -862,6 +864,7 @@ function PanelHint({ children }) {
 
 function ValidatorChip({ box }) {
   if (box.checksum) return <Badge size="sm">Check digit</Badge>;
+  if (box.validator) return <Badge size="sm">Validator: {box.validator}</Badge>;
   if (box.validationRegex) return <Badge size="sm">Format rule</Badge>;
   return (
     <Badge tone="warning" size="sm" title="With no format rule this field can never be approved automatically">
@@ -911,7 +914,8 @@ function FieldRow({ box, selected, onSelect, onChange, onDelete }) {
             <Input mono type="number" min="0" max="1" step="0.01" value={box.confidenceFloor} onChange={(e) => onChange({ confidenceFloor: e.target.value })} />
           </Label>
           {box.checksum && <p className="col-span-2 text-xs text-foreground-secondary">Check digit "{box.checksum}" is kept when you save.</p>}
-          {!box.validationRegex && !box.checksum && (
+          {box.validator && <p className="col-span-2 text-xs text-foreground-secondary">Validator "{box.validator}" is kept when you save.</p>}
+          {!box.validationRegex && !box.checksum && !box.validator && (
             <p className="col-span-2 text-xs text-warning">Without a format rule, every read of this field goes to a spot check and is never approved automatically.</p>
           )}
           <Button variant="ghost" size="sm" className="col-span-2 justify-self-start text-danger hover:text-danger-hover" onClick={onDelete}>

@@ -153,7 +153,9 @@ def test_the_template_path_never_approves_a_read_no_second_reader_confirmed():
 @pytest.mark.parametrize("field_id", sorted(eligibility.FREE_TEXT_FIELDS))
 def test_no_free_text_field_is_validated_by_its_character_class(field_id):
     field = next(f for f in AIR_WAYBILL.fields if f.id == field_id)
-    assert not eligibility.has_suitable_validator(field, frozenset())
+    # The airports are judged by the airport list (validator type iata_airport), not by their format rule.
+    assert eligibility.has_suitable_validator(field, frozenset()) == (field.validator is not None)
+    assert field.validator in (None, "iata_airport")
 
 
 def test_a_check_that_relies_on_a_field_that_failed_its_own_rule_confirms_nothing():

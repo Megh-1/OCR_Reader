@@ -103,6 +103,14 @@ def _evaluate(check: TemplateCheck, values: dict[str, str]) -> CheckOutcome:
         ok = read[0].upper() in allowed
         return _outcome(check, "passed" if ok else "failed", f"{read[0]!r} {'is' if ok else 'is not'} an allowed value")
 
+    if check.kind == "same_airport":
+        from app.modules import airports
+
+        same = airports.same_place(read[0].upper(), read[1])
+        if same is None:
+            return _outcome(check, "skipped", "the code or the printed airport is not on the airport list")
+        return _outcome(check, "passed" if same else "failed", f"{read[0]!r} and {read[1]!r} {'are' if same else 'are not'} the same airport or city")
+
     # maps_to
     table = {k.upper(): v for k, v in check.table.items()}
     key = read[0].upper()

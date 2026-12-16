@@ -190,6 +190,7 @@ def test_the_reference_values_pass_every_waybill_check():
     assert {o.check_id: o.status for o in summary.checks} == {
         "total_equals_weight_times_rate": "passed",
         "flight_prefix_matches_first_carrier": "passed",
+        "destination_code_matches_airport": "skipped",  # the reference values carry no destination
         "currency_is_iso_4217": "passed",
         "awb_prefix_matches_carrier": "passed",
     }
@@ -242,7 +243,9 @@ def test_a_passing_or_skipped_check_changes_nothing():
 
 
 def test_the_routing_template_keeps_only_the_checks_it_can_evaluate():
-    assert [c.id for c in AIR_WAYBILL_ROUTING.checks] == ["flight_prefix_matches_first_carrier", "currency_is_iso_4217"]
+    assert [c.id for c in AIR_WAYBILL_ROUTING.checks] == [
+        "flight_prefix_matches_first_carrier", "destination_code_matches_airport", "currency_is_iso_4217",
+    ]
 
 
 # --------------------------------------------------------------------------- suggestions

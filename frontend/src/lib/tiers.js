@@ -44,6 +44,10 @@ export const TIER_ORDER = ['auto', 'spot_check', 'review'];
 export const REASONS = {
   format_invalid: 'Wrong format',
   check_digit_invalid: 'Check digit does not match',
+  airport_not_listed: 'Not a listed IATA airport code, airport or city',
+  date_invalid: 'Not a real calendar date',
+  amount_or_nvd_invalid: 'Not an amount, NVD or NCV',
+  hs_code_invalid: 'Not an HS code (6-10 digits)',
   low_confidence: 'Confidence too low',
   enum_missing_regex: 'Template is missing a format rule',
   // page-engine reads (app/modules/page_tiers.py)

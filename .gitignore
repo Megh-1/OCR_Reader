@@ -45,6 +45,8 @@ exports/
 *.7z
 *.xlsx
 *.csv
+# public reference lists bundled with the app (no client data)
+!app/reference/*.csv
 
 # local tool folders
 .agents/

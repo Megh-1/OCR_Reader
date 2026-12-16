@@ -133,6 +133,15 @@ def _check_checksum(field: TemplateField, stripped_text: str) -> list[str]:
     return ["check_digit_invalid"] if CHECKSUMS[field.checksum](stripped_text) is False else []
 
 
+def _check_validator(field: TemplateField, stripped_text: str) -> list[str]:
+    """The field's named validator type (app/modules/validators.py), if it has one."""
+    if field.validator is None:
+        return []
+    from app.modules import validators
+
+    return [] if validators.passes(field.validator, stripped_text) else [validators.finding(field.validator)]
+
+
 def _check_confidence(aggregate_confidence: float, confidence_floor: float) -> list[str]:
     # confidence_floor is 0.0-1.0; aggregate_confidence is Tesseract's
     # native 0-100 scale - the *100 here is deliberate, not a rounding nicety.
@@ -142,8 +151,8 @@ def _check_confidence(aggregate_confidence: float, confidence_floor: float) -> l
 
 
 def has_validator(field: TemplateField) -> bool:
-    """The template gives the field something besides confidence to be judged by: a regex or a checksum."""
-    return field.validation_regex is not None or field.checksum is not None
+    """The template gives the field something besides confidence to be judged by: a regex, a checksum or a validator type."""
+    return field.validation_regex is not None or field.checksum is not None or field.validator is not None
 
 
 def approval_tier(accepted: bool, aggregate_confidence: float, has_validator: bool) -> ApprovalTier:
@@ -197,6 +206,7 @@ def validate_field(field: TemplateField, extraction: FieldExtractionResult) -> F
     reasons = (
         _check_format(field, stripped_text)
         + _check_checksum(field, stripped_text)
+        + _check_validator(field, stripped_text)
         + _check_confidence(extraction.aggregate_confidence, field.confidence_floor)
     )
 

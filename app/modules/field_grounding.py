@@ -66,6 +66,12 @@ LABEL_ALIASES: dict[str, tuple[str, ...]] = {
     "executed_date": ("executed on (date)", "executed on"),
     "executed_place": ("at (place)",),
 }
+# Captions the IATA layout prints over two lines with the second one set to the right ("Rate" above "/ Charge"). For these only, the
+# next line's word may start further right than the usual next-line rule allows, as long as it is directly below - no more than one
+# line height under the line above - and inside that word's column: between the nearest words to its left and right on that line (or
+# TWO_LINE_REACH past its right edge when there is none).
+TWO_LINE_CAPTIONS = frozenset({"rate / charge"})
+TWO_LINE_REACH = 0.06
 # Headings too short to mean anything alone: they count only on the same row as another heading, on the given side of it.
 ANCHORED: dict[str, tuple[str, str, str]] = {
     "destination_code": ("to", "by first carrier", "left"),
@@ -202,17 +208,17 @@ class PageLayout:
         if "/" in phrase:
             splits.add(tuple(t for t in (_token(p) for p in re.split(r"\s+", re.sub(r"\s*/\s*", "/", phrase))) if t))
         for wanted in splits:
-            found.extend(self._matches_tokens(list(wanted)))
+            found.extend(self._matches_tokens(list(wanted), phrase in TWO_LINE_CAPTIONS))
         return found
 
-    def _matches_tokens(self, wanted: list[str]) -> list[tuple[float, list[int]]]:
+    def _matches_tokens(self, wanted: list[str], two_line: bool = False) -> list[tuple[float, list[int]]]:
         found = []
         for start, token in enumerate(self._tokens):
             if not wanted or not token or not _same_token(wanted[0], token):
                 continue
             chosen, missed = [start], 0
             for target in wanted[1:]:
-                nxt = self._next_word(chosen, target)
+                nxt = self._next_word(chosen, target, two_line)
                 if nxt is not None:
                     chosen.append(nxt)
                 elif target in _STOPWORDS and missed == 0:
@@ -224,7 +230,15 @@ class PageLayout:
                 found.append((score, chosen))
         return found
 
-    def _next_word(self, chosen: list[int], target: str) -> Optional[int]:
+    def _column_of(self, index: int) -> tuple[float, float]:
+        """The horizontal extent of word `index`'s column: from the nearest word left of it on its line to the nearest word right of it."""
+        box = self.words[index][1]
+        same_line = [b for j, (_t, b) in enumerate(self.words) if j != index and _on_line(box, b)]
+        lefts = [b[2] for b in same_line if b[2] <= box[0]]
+        rights = [b[0] for b in same_line if b[0] >= box[2]]
+        return (max(lefts) if lefts else box[0] - TWO_LINE_REACH, min(rights) if rights else box[2] + TWO_LINE_REACH)
+
+    def _next_word(self, chosen: list[int], target: str, two_line: bool = False) -> Optional[int]:
         last = self.words[chosen[-1]][1]
         left = min(self.words[i][1][0] for i in chosen)
         right = max(self.words[i][1][2] for i in chosen)
@@ -236,6 +250,11 @@ class PageLayout:
                 distance = box[0] - last[2]
             elif 0 < _cy(box) - _cy(last) <= 2.2 * max(self._height, last[3] - last[1]) and box[0] <= right + 0.03 and box[2] >= left - 0.03:
                 distance = 1 + _cy(box) - _cy(last)
+            elif two_line and len(chosen) == 1 and 0 <= box[1] - last[3] <= max(self._height, last[3] - last[1]) and box[0] >= last[0]:
+                lo, hi = self._column_of(chosen[0])
+                if not (lo <= box[0] and box[2] <= hi):
+                    continue
+                distance = 2 + _cy(box) - _cy(last)
             else:
                 continue
             if best is None or distance < best[0]:
@@ -313,6 +332,8 @@ class PageLayout:
         left: Optional[tuple[float, _Label]] = None
         for label, (lo, hi) in zip(self.labels, self._columns):
             lx0, ly0, _lx1, ly1 = label.box
+            if label.phrase in TWO_LINE_CAPTIONS:  # its cell starts under the first line; the second line is set lower and to the right
+                ly1 = label.lines[0][3]
             footer = label.phrase in FOOTER_CAPTIONS
             drop = ly0 - box[3] if footer else box[1] - ly1
             in_reach = _cy(box) < ly0 if footer else _cy(box) > ly1

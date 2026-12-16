@@ -190,3 +190,27 @@ def test_a_slash_caption_printed_as_one_word_is_found():
 
 def test_values_are_never_matched_by_edit_distance():
     assert _layout().associate("gross_weight", "250.1").reason == "value_not_under_label"
+
+
+# ------------------------------------------------------------------------------------------------ a caption printed over two lines
+
+def _two_line_rate(charge_x: float, charge_y: float = 0.4625):
+    # "Rate" on the caption row, "Charge" on the next line set to the right of it (as on an IATA form), the rest of the form as usual.
+    return form(headings={"rate": ("Rate", 0.53, 0.450)}) + line("Charge", charge_x, charge_y)
+
+
+def test_rate_over_an_offset_charge_is_one_caption():
+    layout = _layout(_two_line_rate(0.592))  # starts past the usual next-line reach, still inside the column before "Total"
+    result = layout.associate("rate_charge", "2.50")
+    assert result.confirmed and result.label == "rate / charge"
+    assert layout.associate("total_charge", "750.00").confirmed  # "Total" is found beside it again
+
+
+def test_words_stacked_in_different_columns_are_not_joined():
+    assert _layout(_two_line_rate(0.70)).associate("rate_charge", "2.50").reason == "label_not_found"  # "Charge" under "Total"'s column
+    assert _layout(_two_line_rate(0.592, 0.480)).associate("rate_charge", "2.50").reason == "label_not_found"  # more than a line below
+
+
+def test_a_value_under_the_wrong_two_line_caption_is_still_held():
+    result = _layout(_two_line_rate(0.592)).associate("rate_charge", "750.00")  # the total, read as the rate by both readers
+    assert not result.confirmed and result.reason == "value_in_another_field"

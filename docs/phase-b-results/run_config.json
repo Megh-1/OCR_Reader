@@ -1,0 +1,9 @@
+{
+ "mode": "full",
+ "commit": "1b390aa41e461e846a3fe080bcf5b99436be532f",
+ "data_and_scripts_sha256": "408d63515abf0d31f1eb8e468f2dc40aad96e39cfb2471fc4e8a091a5a978371",
+ "gpus": [
+  "Tesla T4",
+  "Tesla T4"
+ ]
+}

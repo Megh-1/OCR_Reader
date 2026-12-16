@@ -1,0 +1,39 @@
+{
+ "mode": "full",
+ "commit": "1b390aa41e461e846a3fe080bcf5b99436be532f",
+ "data_and_scripts_sha256": "408d63515abf0d31f1eb8e468f2dc40aad96e39cfb2471fc4e8a091a5a978371",
+ "gpus": [
+  "Tesla T4",
+  "Tesla T4"
+ ],
+ "gpu_details": [
+  [
+   "0",
+   "Tesla T4",
+   "15360 MiB",
+   "580.178.04"
+  ],
+  [
+   "1",
+   "Tesla T4",
+   "15360 MiB",
+   "580.178.04"
+  ]
+ ],
+ "cpus": 4,
+ "ollama": "0.40.16",
+ "models": {
+  "glm-ocr:latest": "89d735dd9c07791953756edd275e5501464df61288b1cd5486c5c50c8c058b32",
+  "qwen3-vl:8b-instruct": "70e58e37beb15464e19aa903dedb2cba828b89c0fb186f75ff2738c7347b96eb"
+ },
+ "ollama_settings": {
+  "OLLAMA_CONTEXT_LENGTH": 12288,
+  "OLLAMA_NUM_PARALLEL": 1,
+  "OLLAMA_KEEP_ALIVE": -1
+ },
+ "deviations_from_the_repository": [
+  "BATCH_JOB_TIMEOUT 600 -> 3600 in the clone",
+  "engine timeout_s 120 -> 600",
+  "one Ollama server per GPU"
+ ]
+}

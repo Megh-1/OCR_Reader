@@ -5,7 +5,8 @@ import pytest
 
 from app.db import SessionLocal
 from app.models.template import TemplateRecord
-from app.modules.template_store import get_latest_template, get_template_version, list_known_doc_types
+from app.modules.template_store import get_latest_template, get_template_version, list_known_doc_types, set_template_archived
+from app.schemas.template import TemplateIn
 
 
 @pytest.fixture()
@@ -173,3 +174,47 @@ def test_get_version_endpoint_404s_for_unknown_version(client, valid_payload):
     resp = client.get(f"/templates/{doc_type}/versions/99")
 
     assert resp.status_code == 404
+
+
+def _rows(doc_type):
+    with SessionLocal() as session:
+        return [(r.version, r.is_archived) for r in session.query(TemplateRecord).filter_by(doc_type=doc_type).order_by(TemplateRecord.version)]
+
+
+def test_seeding_an_unchanged_template_again_writes_nothing(valid_payload):
+    from scripts.seed_templates import seed
+
+    template = TemplateIn(**valid_payload)
+    assert seed([template]) == [(template.template_id, 1, True)]
+    assert seed([template]) == [(template.template_id, 1, False)]
+    assert _rows(template.template_id) == [(1, False)]
+
+
+def test_seeding_a_changed_template_writes_a_new_version(valid_payload):
+    from scripts.seed_templates import seed
+
+    seed([TemplateIn(**valid_payload)])
+    changed = copy.deepcopy(valid_payload)
+    changed["fields"][0]["confidence_floor"] = 0.8
+    assert seed([TemplateIn(**changed)]) == [(valid_payload["template_id"], 2, True)]
+
+
+def test_seeding_compares_with_the_latest_version_only(valid_payload):
+    from scripts.seed_templates import seed
+
+    changed = copy.deepcopy(valid_payload)
+    changed["fields"][0]["confidence_floor"] = 0.8
+    seed([TemplateIn(**valid_payload)])
+    seed([TemplateIn(**changed)])
+    # v1 says the same, but going back to it is a change from v2 and must become v3
+    assert seed([TemplateIn(**valid_payload)]) == [(valid_payload["template_id"], 3, True)]
+
+
+def test_seeding_leaves_an_archived_unchanged_template_archived(valid_payload):
+    from scripts.seed_templates import seed
+
+    template = TemplateIn(**valid_payload)
+    seed([template])
+    set_template_archived(template.template_id, True)
+    assert seed([template]) == [(template.template_id, 1, False)]
+    assert _rows(template.template_id) == [(1, True)]

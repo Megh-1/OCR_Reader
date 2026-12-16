@@ -54,6 +54,29 @@ def _next_version(session: Session, doc_type: str) -> int:
     return (latest.version if latest else 0) + 1
 
 
+def _content(payload: TemplateIn) -> dict:
+    """What a version says, without its bookkeeping (template_id, version, created_at)."""
+    return {
+        "anchors": [a.model_dump(mode="json") for a in payload.anchors],
+        "fields": [f.model_dump(mode="json") for f in payload.fields],
+        "checks": [c.model_dump(mode="json") for c in payload.checks],
+        "hints": payload.hints.model_dump(mode="json"),
+        "landmarks": [m.model_dump(mode="json") for m in payload.landmarks],
+    }
+
+
+def latest_matching_version(session: Session, payload: TemplateIn) -> Optional[int]:
+    """The latest version of payload.template_id if it already says exactly what payload says, else None.
+
+    Only the latest counts: re-saving an older definition is a real change back and gets a new version.
+    """
+    latest = _latest_row(session, payload.template_id)
+    if latest is None:
+        return None
+    content = _content(payload)
+    return latest.version if {key: latest.config.get(key) for key in content} == content else None
+
+
 def create_template_version(session: Session, payload: TemplateIn, actor: str = audit.SYSTEM) -> TemplateOut:
     """
     Validates and inserts a new template version. Concurrency safety: an
@@ -72,11 +95,7 @@ def create_template_version(session: Session, payload: TemplateIn, actor: str = 
     config = {
         "template_id": payload.template_id,
         "version": next_version,
-        "anchors": [a.model_dump(mode="json") for a in payload.anchors],
-        "fields": [f.model_dump(mode="json") for f in payload.fields],
-        "checks": [c.model_dump(mode="json") for c in payload.checks],
-        "hints": payload.hints.model_dump(mode="json"),
-        "landmarks": [m.model_dump(mode="json") for m in payload.landmarks],
+        **_content(payload),
         "created_at": created_at.isoformat(),
     }
 

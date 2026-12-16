@@ -10,8 +10,9 @@ ones already validated against real documents.
     python scripts/seed_templates.py                  # seed configured DATABASE_URL
     python scripts/seed_templates.py --list           # show what's defined here
 
-Templates are append-only (Module 4), so seeding an existing doc_type adds a
-new version rather than editing one - re-running is safe but not a no-op.
+Templates are append-only (Module 4): a template whose definition here differs
+from its latest stored version gets a new version; an unchanged one is left as
+it is, so re-running after every deploy is a no-op.
 """
 
 from __future__ import annotations
@@ -343,17 +344,25 @@ AIR_WAYBILL_ROUTING = TemplateIn(
 ALL_TEMPLATES = [BITS_GOA_ID_CARD, AIR_WAYBILL, AIR_WAYBILL_ROUTING, AIR_WAYBILL_BKK]
 
 
-def seed(templates=ALL_TEMPLATES) -> list[tuple[str, int]]:
-    """Inserts each template as a new version. Returns (template_id, version) pairs."""
-    from app.db import SessionLocal
-    from app.modules.template_store import create_template_version
+def seed(templates: list[TemplateIn] = ALL_TEMPLATES) -> list[tuple[str, int, bool]]:
+    """Writes each template as a new version unless its latest version already says the same.
 
-    written = []
+    Returns (template_id, version, written) triples; written is False when the latest version was kept.
+    An archived latest version stays archived: a deploy must not restore what an admin retired.
+    """
+    from app.db import SessionLocal
+    from app.modules.template_store import create_template_version, latest_matching_version
+
+    out: list[tuple[str, int, bool]] = []
     with SessionLocal() as session:
         for template in templates:
-            out = create_template_version(session, template)
-            written.append((out.template_id, out.version))
-    return written
+            same = latest_matching_version(session, template)
+            if same is not None:
+                out.append((template.template_id, same, False))
+                continue
+            saved = create_template_version(session, template)
+            out.append((saved.template_id, saved.version, True))
+    return out
 
 
 def main() -> None:
@@ -373,8 +382,8 @@ def main() -> None:
     from app import config
 
     print(f"seeding {make_url(config.DATABASE_URL).render_as_string(hide_password=True)}")  # never echo the database password
-    for template_id, version in seed():
-        print(f"  wrote {template_id} v{version}")
+    for template_id, version, written in seed():
+        print(f"  {'wrote' if written else 'unchanged'} {template_id} v{version}")
 
 
 if __name__ == "__main__":

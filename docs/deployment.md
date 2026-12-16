@@ -76,7 +76,7 @@ On the app host, with Docker and the compose plugin installed and this repositor
 
 1. **Settings.** `cp deploy/pilot.env.example deploy/pilot.env`, fill it in, `chmod 600 deploy/pilot.env`. For `TLS_MODE=acme`, point the DNS name at the host and open ports 80 and 443. For `internal`, open 443 (and 80 for the redirect).
 2. **Start.** `dc up -d --build --wait`. The first build takes several minutes. `app` runs the database migrations (`alembic upgrade head`) before it answers, and the workers wait for it.
-3. **Templates.** `dc exec app python scripts/seed_templates.py` writes the checked-in AWB templates. Run it once: each run adds a new version of every template.
+3. **Templates.** `dc exec app python scripts/seed_templates.py` writes the checked-in AWB templates. It writes a new version only for a template whose checked-in definition differs from its latest stored one, so running it again is harmless; an archived template stays archived.
 4. **First admin.** `dc exec app python scripts/manage_access.py create-user <name> --role admin` asks for the password (it is not echoed). Further staff accounts are made the same way, with `--role operator` or `--role reviewer`.
 5. **API key for the client system.** Run `dc exec app python scripts/manage_access.py create-key <client> --days 90`. The key is printed once: hand it over through the client's secret store, never by email or chat. The default scopes are `upload,documents:read,export`; revoke with `revoke-key <id>`, and list everything with `list`.
 6. **Check.**
@@ -144,7 +144,7 @@ Afterwards the first AWB was back with the same state, and the second was gone (
 2. `scripts/backup.sh`. This backup is also the rollback.
 3. `git fetch && git checkout <release>`, then set `IMAGE_TAG=<release>` in `deploy/pilot.env`.
 4. `dc up -d --build --wait`. The API migrates the database before it answers. Workers on the old image finish their current document when stopped (SIGTERM; RQ finishes the job in hand, and the compose file allows up to 10 minutes) and are replaced.
-5. Only if the release notes say the templates changed: `dc exec app python scripts/seed_templates.py`.
+5. `dc exec app python scripts/seed_templates.py`: it prints `wrote` for each template that changed in this release and `unchanged` for the rest.
 6. Run the checks from step 6 of first-time setup.
 
 **Rollback.** Migrations are not guaranteed to run backwards. To roll back:

@@ -303,10 +303,11 @@ class _PreviewField(BaseModel):
     label: str = ""
     bbox: list[float]
     multiline: bool = False
+    aliases: Optional[list[str]] = None  # None: the document type's, else the label
 
 
 @router.post("/templates/test-assign")
-async def test_template_assign(file: UploadFile = File(...), fields: str = Form(...)) -> dict:
+async def test_template_assign(file: UploadFile = File(...), fields: str = Form(...), base_schema: str = Form("air_waybill")) -> dict:
     """The template scan (app/modules/box_assign.py) of the boxes being drawn, run on the sample page they are drawn on, so the designer can
     show what each box would read, where it grows past its box and which words two boxes both reach - before anything is saved. `fields`
     is a JSON list of {id, label, bbox (fractions of the sample image), multiline}. Nothing is stored."""
@@ -314,22 +315,25 @@ async def test_template_assign(file: UploadFile = File(...), fields: str = Form(
 
     from app import config as _config
     from app.modules import box_assign, page_layer
-    from app.schemas.template import TemplateField
+    from app.schemas import document_types
+    from app.schemas.template import TemplateField, complete_fields
 
     data = await file.read(_config.MAX_UPLOAD_BYTES + 1)
     if len(data) > _config.MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="the sample image is larger than the upload limit")
     try:
         drawn = [_PreviewField(**f) for f in _json.loads(fields)]
-        template_fields = [TemplateField(id=f.id, label=f.label or f.id, bbox=tuple(f.bbox), data_type="string", confidence_floor=0.6, multiline=f.multiline)
-                           for f in drawn]
+        template_fields = complete_fields(
+            [TemplateField(id=f.id, label=f.label or f.id, bbox=tuple(f.bbox), data_type="string", confidence_floor=0.6, multiline=f.multiline,
+                           **({"aliases": f.aliases} if f.aliases is not None else {})) for f in drawn],
+            base_schema)
     except Exception as exc:  # noqa: BLE001 - a malformed request is the caller's to fix
         raise HTTPException(status_code=422, detail=f"fields: {exc}") from exc
     try:
         layer = page_layer.build(data, None)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail="the sample could not be read as an image") from exc
-    assignments = box_assign.assign(layer, template_fields)
+    assignments = box_assign.assign(layer, template_fields, document_type=document_types.get(base_schema))
     out = {}
     for fid, a in assignments.items():
         x0, y0, x1, y1 = a.drawn_box

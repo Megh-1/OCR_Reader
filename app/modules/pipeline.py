@@ -385,7 +385,7 @@ def process_page(
             log.info("page %d aligned: %s", page_index, extraction.alignment.summary())
         summary = validate_fields(template, extraction.fields)
         field_boxes = extraction.field_boxes
-        if page_pipeline.enabled() and page_pipeline.is_awb_schema(template):
+        if page_pipeline.enabled() and page_pipeline.reads_page_first(template):
             # Meant to be read by page engines and none could be: whatever the template path read is at most a spot check.
             engines_down = [s.name for s in page_pipeline.configured_specs()]
             log.info("page %d: no page engine answered; %d auto value(s) capped at spot_check", page_index, demote_auto(summary))

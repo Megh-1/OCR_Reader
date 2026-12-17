@@ -79,7 +79,7 @@ def test_a_value_two_headings_claim_is_ambiguous():
 def test_an_agreed_free_text_value_under_its_own_heading_is_approved_without_a_validator():
     t = _tiers({"shipper_name": "ACME TEST EXPORTS", "nature_of_goods": "SPARE PARTS"})
     for fid in ("shipper_name", "nature_of_goods"):
-        assert eligibility.risk_level(fid) == "free_text"
+        assert eligibility.risk_level(_field(fid)) == "free_text"
         assert t[fid].grounded and t[fid].agreed and t[fid].field_associated and t[fid].tier == "auto", t[fid].reasons
 
 
@@ -106,12 +106,16 @@ def test_free_text_without_its_heading_is_held():
     assert t.tier == "spot_check" and {"field_label_not_found", "no_validator"} <= set(t.reasons)
 
 
-@pytest.mark.parametrize("field_id", sorted(eligibility.CRITICAL_FIELDS))
+def _field(field_id):
+    return next(f for f in AIR_WAYBILL.fields if f.id == field_id)
+
+
+@pytest.mark.parametrize("field_id", sorted(f.id for f in AIR_WAYBILL.fields if f.risk == "critical"))
 def test_a_critical_field_never_goes_without_a_validator(field_id):
     from app.modules.field_grounding import Association
     reasons = eligibility.blockers(
         value="X1", rule_findings=[], agreed=True, second_reader=True, grounded=True, association=Association("confirmed"),
-        validator=False, risk=eligibility.risk_level(field_id), unanimous=True,
+        validator=False, risk=eligibility.risk_level(_field(field_id)), unanimous=True,
     )
     assert reasons == ["no_validator"]
 
@@ -150,7 +154,7 @@ def test_the_template_path_never_approves_a_read_no_second_reader_confirmed():
     assert "no_validator" in blocked["shipper_name"]
 
 
-@pytest.mark.parametrize("field_id", sorted(eligibility.FREE_TEXT_FIELDS))
+@pytest.mark.parametrize("field_id", sorted(f.id for f in AIR_WAYBILL.fields if f.free_text))
 def test_no_free_text_field_is_validated_by_its_character_class(field_id):
     field = next(f for f in AIR_WAYBILL.fields if f.id == field_id)
     # The airports are judged by the airport list (validator type iata_airport), not by their format rule.

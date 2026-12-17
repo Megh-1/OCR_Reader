@@ -37,6 +37,7 @@ from app.modules.alignment import Alignment
 from app.modules.template_store import get_template_version
 from app import config
 from app.modules import layer_registration
+from app.schemas import document_types
 from app.schemas.template import TemplateField, TemplateOut
 from app.utils.geometry import clamped_crop_box
 
@@ -411,12 +412,12 @@ def _record(assignment, how: str) -> dict:
             "grown_box": list(assignment.grown_box) if assignment.grown_box else None}
 
 
-def _assigned(fields: list[TemplateField], layer, fallback, reread=None) -> dict[str, FieldExtractionResult]:
+def _assigned(fields: list[TemplateField], layer, fallback, reread=None, document_type=None) -> dict[str, FieldExtractionResult]:
     """The template scan's reads (box_assign over the page word layer `layer`). A field whose cell holds no page word is re-read by
     `reread(field, area)` when given (a scan: the cell at 3x), else - or when that finds nothing too - read as before by `fallback(field)`."""
     from app.modules import box_assign
 
-    assignments = box_assign.assign(layer, fields)
+    assignments = box_assign.assign(layer, fields, document_type=document_type)
     out: dict[str, FieldExtractionResult] = {}
     for field in fields:
         if field.from_field is not None:
@@ -457,7 +458,7 @@ def extract_fields_from_text_layer(
         from app.modules import page_layer
 
         words = page_layer.build(image_bytes, layer, image_rulings=image_bytes is not None)
-        read = _assigned(fields, words, lambda field: extract_field_from_text_layer(layer, field))
+        read = _assigned(fields, words, lambda field: extract_field_from_text_layer(layer, field), document_type=document_types.get(template.hints.base_schema))
     else:
         read = {field.id: extract_field_from_text_layer(layer, field) for field in fields if field.from_field is None}
     return _apply_field_options(fields, read)
@@ -521,7 +522,8 @@ def extract_fields(
         from app.modules import page_layer
 
         words = page_layer.build(image_bytes, None)
-        return _apply_field_options(fields, _assigned(fields, words, lambda field: extract_field(image, field), _cell_reread(image_bytes)))
+        return _apply_field_options(fields, _assigned(fields, words, lambda field: extract_field(image, field), _cell_reread(image_bytes),
+                                                      document_type=document_types.get(template.hints.base_schema)))
     with ThreadPoolExecutor(max_workers=FIELD_OCR_WORKERS) as pool:
         results = pool.map(lambda field: extract_field(image, field), to_read)
         read = {result.field_id: result for result in results}
@@ -539,4 +541,5 @@ def template_scan(template: TemplateOut, image_bytes: bytes | None, text_layer: 
     if shifts:
         fields = [f.model_copy(update={"bbox": layer_registration.shifted(f.bbox, shifts[f.id])}) if f.id in shifts else f for f in fields]
     layer = page_layer.build(image_bytes, text_layer, image_rulings=image_bytes is not None)
-    return box_assign.scan(layer, fields, anchors_passed=True, aligned=alignment is not None, registered=frozenset(shifts or {}))
+    return box_assign.scan(layer, fields, anchors_passed=True, aligned=alignment is not None, registered=frozenset(shifts or {}),
+                           document_type=document_types.get(template.hints.base_schema))

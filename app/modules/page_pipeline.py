@@ -4,8 +4,9 @@ read as a second reader, and page_tiers decides each field's tier. process_page 
 review queue, export) is the existing code.
 
 Fallbacks, in order: an engine that is down is dropped (the remaining engines still read the page); no page engine answers -> None, and the page
-goes down the ordinary template path with its auto values capped at spot_check (it was meant to be read by page engines); a page that is not an
-air waybill schema (an ID card template) is never read here.
+goes down the ordinary template path with its auto values capped at spot_check (it was meant to be read by page engines); a page whose
+template does not carry its document type's full field set (an ID card template) is never read here. What the engines are asked for comes from
+the document type (reader_fields).
 """
 
 from __future__ import annotations
@@ -29,11 +30,12 @@ from app.modules.template_store import get_latest_template
 from app.modules.validation import FieldValidationResult, ValidationSummary
 from app.modules.vlm_reader.client import ReaderUnavailable
 from app.modules.vlm_reader.engines import EngineSpec, load_registry
+from app.schemas import document_types
+from app.schemas.document_types import DocumentType
 from app.schemas.template import TemplateOut
 
 log = logging.getLogger(__name__)
 
-BASE_SCHEMA_ID = "air_waybill"  # judges a page no template matched: its field regexes, check digit and cross-field checks
 
 
 @dataclass
@@ -95,8 +97,42 @@ def engines_reachable(specs: list[EngineSpec], transport: Optional[httpx.BaseTra
     return False
 
 
-def is_awb_schema(template: TemplateOut) -> bool:
-    return set(page_reader.FIELD_IDS) <= {f.id for f in template.fields}
+def document_type_of(template: Optional[TemplateOut]) -> DocumentType:
+    return document_types.get(template.hints.base_schema if template is not None else None)
+
+
+def base_template(template: Optional[TemplateOut]) -> Optional[TemplateOut]:
+    """The template that defines `template`'s document type (its hints.base_schema), or the default document type's for a page no template
+    matched: its fields are the page read's fields, and it judges a page no template matched (field rules, check digit, cross-field checks)."""
+    name = template.hints.base_schema if template is not None else document_types.DEFAULT_BASE_SCHEMA
+    if template is not None and template.template_id == name:
+        return template
+    return get_latest_template(name)
+
+
+def reader_fields(template: Optional[TemplateOut], base: Optional[TemplateOut] = None) -> Optional[page_reader.ReaderFields]:
+    """What the page engines are asked for on a page of `template` (None: a page no template matched): the fields of its document type's
+    base template that carry a `reader` setting, in that template's order; when no base template is stored, the document type's own table.
+    None when the type asks for no field, or when `template` lacks one of them (it is not that document type's full schema - an ID card
+    template on the default base schema): such a page is never read here."""
+    base = base if base is not None else base_template(template)
+    doc_type = document_type_of(template if template is not None else base)
+    source = base.fields if base is not None else [_TypeField(fid, s.reader) for fid, s in doc_type.fields.items()]
+    reader = page_reader.reader_fields(source, doc_type)
+    schema = template if template is not None else base
+    if not reader.ids or schema is None or not set(reader.ids) <= {f.id for f in schema.fields}:
+        return None
+    return reader
+
+
+class _TypeField:
+    def __init__(self, fid, reader):
+        self.id, self.reader = fid, reader
+
+
+def reads_page_first(template: TemplateOut) -> bool:
+    """Whether a page of `template` is meant to be read by the page engines (its document type's page read covers it)."""
+    return reader_fields(template) is not None
 
 
 def _options(text_layer: Optional[TextLayer]) -> dict:
@@ -104,9 +140,10 @@ def _options(text_layer: Optional[TextLayer]) -> dict:
     return dict(layer_text=layer_text, normalise=config.READER_PAGE_NORMALISE, sharper=config.READER_PAGE_SHARPER, halves=config.READER_PAGE_HALVES)
 
 
-def read_pages(specs: list[EngineSpec], page_bytes: bytes, text_layer: Optional[TextLayer]) -> list[page_reader.PageRead]:
+def read_pages(specs: list[EngineSpec], page_bytes: bytes, text_layer: Optional[TextLayer],
+               reader: page_reader.ReaderFields = page_reader.AWB_READER) -> list[page_reader.PageRead]:
     """Every engine reads the page (in parallel; they are separate model servers or one server taking requests in turn). Never raises."""
-    opts = _options(text_layer)
+    opts = dict(_options(text_layer), reader=reader)
 
     def one(spec: EngineSpec) -> page_reader.PageRead:
         # OCR parsers (GLM-OCR) are asked in their own wording (a field skeleton); the others get the schema prompt.
@@ -159,16 +196,18 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     crop engine is on). `vlm_bytes` is the image every page engine is shown (page_prep.vlm_image); `page_bytes` when None. `template_boxes` are
     the matched template's field boxes on `field_image_bytes`, used when the crop engine did not run. Returns None when page mode cannot be used
     for this page (see the module doc)."""
-    if matched_template is not None and not is_awb_schema(matched_template):
+    base = base_template(matched_template)
+    reader = reader_fields(matched_template, base)
+    if matched_template is not None and reader is None:
         return None
-    schema = matched_template or get_latest_template(BASE_SCHEMA_ID)
-    if schema is None or not is_awb_schema(schema):
-        log.warning("page mode: no air waybill schema is available to judge the page")
+    schema = matched_template or base
+    if schema is None or reader is None:
+        log.warning("page mode: no %s schema is available to judge the page", document_types.DEFAULT_BASE_SCHEMA)
         return None
     specs = configured_specs()
     if not specs:
         return None
-    reads = [r for r in read_pages(specs, vlm_bytes if vlm_bytes is not None else page_bytes, text_layer) if r.ok]
+    reads = [r for r in read_pages(specs, vlm_bytes if vlm_bytes is not None else page_bytes, text_layer, reader) if r.ok]
     if not reads:
         log.warning("page mode: no page engine answered; the page goes down the template path")
         return None
@@ -183,7 +222,7 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     source = crop.review_image_bytes if crop else field_image_bytes
     boxes = (crop.field_boxes if crop else template_boxes) if matched_template is not None else None
     words = page_words(source, text_layer)
-    layout = PageLayout(words, schema.fields) if words is not None else None
+    layout = PageLayout(words, schema.fields, document_type_of(schema)) if words is not None else None
     if layout is not None:  # headings OCR missed are looked for again around the primary reader's values, on the same image
         layout = reread_headings(layout, {fid: f.value for fid, f in primary.fields.items()}, source)
     tiers = tier_fields(schema, {fid: (f.value, f.source_text) for fid, f in primary.fields.items()}, primary.engine, others, page, layout, boxes,

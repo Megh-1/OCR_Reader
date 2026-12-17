@@ -55,7 +55,7 @@ def engines(monkeypatch):
     monkeypatch.setattr(page_pipeline, "page_text", lambda *a, **k: PageText(layer="", ocr="waybill"))
     monkeypatch.setattr(page_pipeline, "page_words", lambda *a, **k: form())
     fields = {fid: ReadField(value="", source_text="") for fid in FIELD_IDS}
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [PageRead(fields=fields, ok=True, reason=None, engine=e) for e in ("page_a", "page_b")])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [PageRead(fields=fields, ok=True, reason=None, engine=e) for e in ("page_a", "page_b")])
 
 
 def test_a_page_that_fails_the_chosen_template_is_read_by_the_page_engines_and_marked(engines, monkeypatch):

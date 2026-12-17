@@ -6,6 +6,9 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 from pydantic import field_validator, model_validator
 
+from app.schemas import document_types
+from app.schemas.document_types import Risk
+
 BBox = tuple[float, float, float, float]
 
 
@@ -63,6 +66,14 @@ class TemplateLandmark(BaseModel):
     y: float = PydField(ge=0.0, le=1.0)
 
 
+class TemplateFieldReader(BaseModel):
+    """How the page reader's prompt names this field and what it says the field holds (app/modules/page_reader.py)."""
+
+    label: str
+    description: str
+    sharper: Optional[str] = None  # narrower wording for the measured "sharper" prompt variant
+
+
 class TemplateField(BaseModel):
     id: str
     label: str
@@ -82,6 +93,17 @@ class TemplateField(BaseModel):
     # A value that may run over several printed lines (an address, a goods description). The template scan (app/modules/box_assign.py)
     # may then follow it down below its box; a single-line field only grows along its line.
     multiline: bool = False
+    # Document-type settings (app/schemas/document_types.py). Left out when saving, each comes from the template's document type for this
+    # field id (TemplateIn / TemplateOut fill it in), else the default here.
+    # aliases   the printed headings field association looks for (app/modules/field_grounding.py); None: the field's own label.
+    # risk      critical (a wrong value moves cargo or money: always needs a deterministic validator) | standard | free_text (a name,
+    #           address or description: may be approved without a validator on the strongest evidence only), app/modules/eligibility.py
+    # free_text a format regex does not validate this field: only a check digit, a validator type or a passed cross-field check does.
+    # reader    how the page reader's prompt asks for it; None: the field is not in the prompt.
+    aliases: Optional[list[str]] = None
+    risk: Risk = "standard"
+    free_text: bool = False
+    reader: Optional[TemplateFieldReader] = None
     # Declared, deterministic selection from what was read - never a correction of it. The read
     # text is cut down to what a pattern or a flag names, and what is left is still exactly the
     # printed characters.
@@ -190,6 +212,12 @@ class TemplateHints(BaseModel):
     Tesseract when the service or the profile is not there. The template must carry the whole waybill field set.
     """
 
+    base_schema: str = PydField(default=document_types.DEFAULT_BASE_SCHEMA, pattern=r"^[a-z][a-z0-9_]{0,60}$")
+    """
+    The document type this template reads: the id of the template that defines the type's fields (the page reader's field list), which
+    also names the type's own settings and checks in app/schemas/document_types.py. "air_waybill" unless set.
+    """
+
     ruled_form: bool = False
     """
     Whether this document is a ruled grid form (air waybill, invoice table,
@@ -200,6 +228,28 @@ class TemplateHints(BaseModel):
     harmful on a document that has no rules, where the same morphology clips
     glyph strokes instead.
     """
+
+
+_TYPE_SETTINGS = ("aliases", "risk", "free_text", "reader")
+
+
+def complete_fields(fields: list[TemplateField], base_schema: str) -> list[TemplateField]:
+    """Each field with the document-type settings it was saved without taken from its document type (app/schemas/document_types.py), so a
+    template stored before these settings existed reads exactly as before. A setting the field was saved with is kept as it is."""
+    out = []
+    for f in fields:
+        missing = [k for k in _TYPE_SETTINGS if k not in f.model_fields_set]
+        defaults = document_types.field_settings(base_schema, f.id)
+        update = {}
+        for key in missing:
+            value = getattr(defaults, key)
+            if key == "aliases" and value is not None:
+                value = list(value)
+            if key == "reader" and value is not None:
+                value = TemplateFieldReader(label=value.label, description=value.description, sharper=value.sharper)
+            update[key] = value
+        out.append(f.model_copy(update=update) if update else f)
+    return out
 
 
 CheckKind = Literal["product", "sum", "equal", "one_of", "maps_to", "same_airport"]
@@ -294,6 +344,11 @@ class TemplateIn(BaseModel):
     landmarks: list[TemplateLandmark] = PydField(default_factory=list)
 
     @model_validator(mode="after")
+    def _complete_fields(self) -> "TemplateIn":
+        self.fields = complete_fields(self.fields, self.hints.base_schema)
+        return self
+
+    @model_validator(mode="after")
     def _checks_refer_to_real_fields(self) -> "TemplateIn":
         known = {f.id for f in self.fields}
         seen: set[str] = set()
@@ -340,3 +395,8 @@ class TemplateOut(BaseModel):
     # Defaulted so versions written before alignment existed still load; none means the boxes
     # are used exactly where they are stored, as before.
     landmarks: list[TemplateLandmark] = PydField(default_factory=list)
+
+    @model_validator(mode="after")
+    def _complete_fields(self) -> "TemplateOut":
+        self.fields = complete_fields(self.fields, self.hints.base_schema)
+        return self

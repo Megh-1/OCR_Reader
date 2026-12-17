@@ -126,7 +126,7 @@ def tier_fields(
         rules = list(rule_findings.get(f.id, []))
         reasons = eligibility.blockers(
             value=value, rule_findings=rules, agreed=agreed, second_reader=bool(others), grounded=grounded, association=association,
-            validator=eligibility.has_suitable_validator(f, check_confirmed), risk=eligibility.risk_level(f.id),
+            validator=eligibility.has_suitable_validator(f, check_confirmed), risk=eligibility.risk_level(f),
             unanimous=agreed is True and set(read_something) <= set(same),
         )
         if rules:

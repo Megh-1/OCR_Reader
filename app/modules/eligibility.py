@@ -11,9 +11,9 @@ pipeline.process_page; audited trust promotion). A field is `auto` only when NON
   no_validator              no check digit, format rule or passed cross-field check that can judge this field
 
 Readers agreeing is never enough on its own: two models can read the same wrong cell. Free text has no format that can tell a right value
-from a wrong one, so it needs a check digit or a passed cross-field check - except the names, addresses and descriptions in
-FREE_TEXT_AUTO_FIELDS, which may go without one when every reader that read them gave exactly the same value, it is on the page and it sits
-under the field's own heading (blockers). Critical fields (CRITICAL_FIELDS) never go without a validator.
+from a wrong one, so it needs a check digit or a passed cross-field check - except a field whose risk is "free_text" (names, addresses,
+descriptions), which may go without one when every reader that read them gave exactly the same value, it is on the page and it sits
+under the field's own heading (blockers). A "critical" field never goes without a validator. Both are settings on the template field.
 
 Every path calls blockers(); nothing may mark a field auto while it returns a reason.
 """
@@ -25,29 +25,15 @@ from typing import Iterable, Optional
 from app.modules.checks import CheckOutcome
 from app.modules.field_grounding import Association
 
-# Fields that hold free text. A character-class "format" (letters and spaces) does not validate these.
-FREE_TEXT_FIELDS = frozenset({
-    "carrier", "shipper_name", "shipper_address", "consignee_name", "consignee_address", "agent_name", "airport_of_departure",
-    "airport_of_destination", "nature_of_goods", "accounting_information", "executed_place",
-})
-
-# Risk level per field. "critical": a wrong value moves cargo or money (the number, airports, weights, pieces, charges) - always needs a
-# deterministic validator. "free_text": names, addresses and descriptions, which no format can check - may be approved without a validator,
-# but only on the strongest evidence a page-first read has (see blockers). Every other field is "standard" and keeps the validator rule.
-CRITICAL_FIELDS = frozenset({
-    "awb_number", "airport_of_departure", "airport_of_destination", "destination_code", "first_carrier_code", "gross_weight",
-    "chargeable_weight", "pieces_rcp", "rate_charge", "total_charge", "prepaid_weight_charge", "total_other_charges_agent",
-    "total_other_charges_carrier", "total_prepaid", "declared_value_carriage", "declared_value_customs", "currency", "charges_code",
-})
-FREE_TEXT_AUTO_FIELDS = frozenset({
-    "shipper_name", "shipper_address", "consignee_name", "consignee_address", "agent_name", "nature_of_goods", "accounting_information",
-})
+# Each field's risk level and whether it is free text are settings on the template field (TemplateField.risk / .free_text), filled in from
+# its document type (app/schemas/document_types.py). "critical": a wrong value moves cargo or money - always needs a deterministic validator.
+# "free_text": names, addresses and descriptions, which no format can check - may be approved without a validator, but only on the
+# strongest evidence a page-first read has (see blockers). "standard" keeps the validator rule. A `free_text` field is not validated by a
+# character-class regex: only a check digit, a validator type or a passed cross-field check counts for it.
 
 
-def risk_level(field_id: str) -> str:
-    if field_id in CRITICAL_FIELDS:
-        return "critical"
-    return "free_text" if field_id in FREE_TEXT_AUTO_FIELDS else "standard"
+def risk_level(field) -> str:
+    return getattr(field, "risk", "standard")
 
 
 ASSOCIATION_REASONS = {  # Association.reason -> the reason stored on the field
@@ -73,7 +59,7 @@ def confirmed_by_checks(outcomes: Iterable[CheckOutcome], rule_findings: dict[st
 def has_suitable_validator(field, check_confirmed: frozenset[str]) -> bool:
     if field.checksum is not None or getattr(field, "validator", None) is not None:
         return True
-    if field.id in FREE_TEXT_FIELDS:
+    if getattr(field, "free_text", False):
         return field.id in check_confirmed
     return field.validation_regex is not None
 

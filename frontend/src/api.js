@@ -71,10 +71,11 @@ export function createTemplate(payload) {
   });
 }
 /** The template scan of the boxes being drawn, run on the sample image they are drawn on (nothing is stored). */
-export function testTemplateAssign(imageBlob, fields) {
+export function testTemplateAssign(imageBlob, fields, baseSchema) {
   const form = new FormData();
   form.append('file', imageBlob, 'sample.png');
   form.append('fields', JSON.stringify(fields));
+  if (baseSchema) form.append('base_schema', baseSchema);
   return requestJson('/templates/test-assign', { method: 'POST', body: form });
 }
 export const listTemplates = () => requestJson('/templates');

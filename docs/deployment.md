@@ -47,6 +47,7 @@ Set in `deploy/pilot.env` (copy `deploy/pilot.env.example`; the real file is git
 | `OLLAMA_TOKEN` | | empty | a bearer token, if a proxy in front of Ollama asks for one |
 | `READER_MODE` | | `page_first` | `page_first` reads every page with the page engines; `template` uses only the template path |
 | `READER_PAGE_ENGINES` | | `page_qwen3vl,page_glmocr` | which engines in `config/reader_engines.production.json` read pages |
+| `READER_PAGE_HALVES` | | `0` | `1` adds a second read of the top and bottom half of each page. Off: on DEV it changed 2 of 264 fields, with 0 wrong at auto either way, for 2.1x the GPU time per page (docs/halves-benchmark.md) |
 | `BATCH_RETRY_INTERVALS` | | `30,120,600,1800` | seconds between attempts at a document; also how long a model-server outage is waited out (below) |
 | `WORKER_REPLICAS` | | `2` | number of worker containers |
 | `INTEGRATION_API_ENABLED` | | `1` | the client API under `/api/v1` ([integration-guide.md](integration-guide.md)) |

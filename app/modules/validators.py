@@ -107,8 +107,9 @@ def finding(name: str) -> str:
 #   amount   the number, without thousands separators, leading zeros, trailing decimal zeros or a weight unit after it
 #            (5.000 KG = 5 = 5.0); NVD, NCV, NVC with or without dots compare as themselves.
 #   airport  upper case, punctuation and spaces dropped (as airports.normalise).
+#   code     upper case with every space and punctuation mark dropped (EK 0999 = EK-0999 = ek0999); letters and digits must match.
 #   text     case, runs of spaces and punctuation (Unicode category P) dropped. Symbols are kept: an unreadable "�" is not punctuation.
-COMPARISON_KINDS = ("date", "amount", "airport", "text")
+COMPARISON_KINDS = ("date", "amount", "airport", "code", "text")
 _UNIT = re.compile(r"\s*(?:KGS?|K|LBS?|L)\.?$")
 _NUMBER = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$|^\.\d+$")
 _NO_VALUE = re.compile(r"^N\.?\s?([VC])\.?\s?([DVC])\.?$")
@@ -164,6 +165,8 @@ def comparable(kind: str, value: str) -> str:
         return _amount_key(value)
     if kind == "airport":
         return airports.normalise(value).upper()
+    if kind == "code":
+        return _text_key(value).replace(" ", "").upper()
     return _text_key(value)
 
 
@@ -171,6 +174,6 @@ def same_after_normalising(kind: str, a: str, b: str) -> bool:
     return bool(a.strip()) and bool(b.strip()) and comparable(kind, a) == comparable(kind, b)
 
 
-def comparison_kind(validator: str | None, numeric: bool = False) -> str:
-    """The comparison for a field: by its validator type, else "amount" for a numeric field, else plain text."""
-    return {"date": "date", "amount_or_nvd": "amount", "iata_airport": "airport"}.get(validator or "", "amount" if numeric else "text")
+def comparison_kind(validator: str | None, compare_as: str = "text") -> str:
+    """The comparison for a field: by its validator type when that names one, else by its `compare_as` setting (amount, date, code, text)."""
+    return {"date": "date", "amount_or_nvd": "amount", "iata_airport": "airport"}.get(validator or "", compare_as or "text")

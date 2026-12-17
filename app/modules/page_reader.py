@@ -47,6 +47,7 @@ class ReaderFields:
     schema_name: str
     checks: frozenset[str] = frozenset()
     split: Optional[str] = None
+    amounts: frozenset[str] = frozenset()  # fields compared as amounts: the "normalise" variant repairs their number format
 
     @property
     def ids(self) -> list[str]:
@@ -71,17 +72,18 @@ def reader_fields(fields, document_type: DocumentType) -> ReaderFields:
         sharper={fid: r.sharper for fid, r in readers if r.sharper},
         rules=document_type.reader_rules, skeleton_noun=document_type.skeleton_noun, schema_name=document_type.schema_name,
         checks=document_type.checks, split=document_type.halves_split,
+        amounts=frozenset(f.id for f in fields if getattr(f, "compare_as", "text") == "amount"),
     )
 
 
 class _Field:
-    def __init__(self, fid, reader):
-        self.id, self.reader = fid, reader
+    def __init__(self, fid, settings):
+        self.id, self.reader, self.compare_as = fid, settings.reader, settings.compare_as
 
 
 # The default document type's read (the air waybill: its 33 fields, in its template's order). Kept as module names for the scripts that read
 # saved pages outside the app.
-AWB_READER = reader_fields([_Field(fid, s.reader) for fid, s in document_types.AIR_WAYBILL.fields.items()], document_types.AIR_WAYBILL)
+AWB_READER = reader_fields([_Field(fid, s) for fid, s in document_types.AIR_WAYBILL.fields.items()], document_types.AIR_WAYBILL)
 FIELD_DEFS: list[tuple[str, str, str]] = list(AWB_READER.defs)
 FIELD_IDS = AWB_READER.ids
 SHARPER_DEFS = AWB_READER.sharper  # variant B (wording only, no values): fields the reader confused with a neighbour, defined more narrowly
@@ -216,15 +218,13 @@ _AWB_COMPACT = re.compile(r"^(\d{3})-?(\d{8})$")
 _LEADING_UNIT = re.compile(r"^[A-Za-z]{1,3}\s+(?=[\d.,]+$)")
 
 
-def normalise_value(fid: str, value: str, checks: frozenset[str] = AWB_READER.checks) -> str:
+def normalise_value(fid: str, value: str, checks: frozenset[str] = AWB_READER.checks, amounts: frozenset[str] = AWB_READER.amounts) -> str:
     """Deterministic repairs by data type (never by document): spaces inside the AWB number, a unit word before an amount, '.' used as a
     thousands separator. Anything that does not fit its pattern is returned unchanged."""
-    from app.utils.compare import NUMERIC_FIELDS
-
     if fid == "awb_number" and "awb_number_compact" in checks:
         m = _AWB_COMPACT.match("".join(value.split()))
         return f"{m.group(1)}-{m.group(2)}" if m else value
-    if fid in NUMERIC_FIELDS:
+    if fid in amounts:
         v = _LEADING_UNIT.sub("", value.strip())
         v = "".join(v.split()) if re.fullmatch(r"[\d.,\s]+", v) else v
         if _THOUSANDS_DOTS.match(v):
@@ -292,7 +292,7 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
         result.reason = "reader_failed"
     elif normalise:
         for fid, rf in result.fields.items():
-            rf.value = normalise_value(fid, rf.value, reader.checks)
+            rf.value = normalise_value(fid, rf.value, reader.checks, reader.amounts)
     result.seconds = round(time.time() - t0, 2)
     return result
 

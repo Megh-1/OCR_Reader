@@ -21,7 +21,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -296,3 +296,46 @@ def test_template_check(body: CheckTestRequest) -> dict:
         if outcome.status == "failed" and len(failures) < 5:
             failures.append({"result_id": result_id, "detail": outcome.detail})
     return {"documents": sum(counts.values()), **counts, "failures": failures}
+
+
+class _PreviewField(BaseModel):
+    id: str
+    label: str = ""
+    bbox: list[float]
+    multiline: bool = False
+
+
+@router.post("/templates/test-assign")
+async def test_template_assign(file: UploadFile = File(...), fields: str = Form(...)) -> dict:
+    """The template scan (app/modules/box_assign.py) of the boxes being drawn, run on the sample page they are drawn on, so the designer can
+    show what each box would read, where it grows past its box and which words two boxes both reach - before anything is saved. `fields`
+    is a JSON list of {id, label, bbox (fractions of the sample image), multiline}. Nothing is stored."""
+    import json as _json
+
+    from app import config as _config
+    from app.modules import box_assign, page_layer
+    from app.schemas.template import TemplateField
+
+    data = await file.read(_config.MAX_UPLOAD_BYTES + 1)
+    if len(data) > _config.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="the sample image is larger than the upload limit")
+    try:
+        drawn = [_PreviewField(**f) for f in _json.loads(fields)]
+        template_fields = [TemplateField(id=f.id, label=f.label or f.id, bbox=tuple(f.bbox), data_type="string", confidence_floor=0.6, multiline=f.multiline)
+                           for f in drawn]
+    except Exception as exc:  # noqa: BLE001 - a malformed request is the caller's to fix
+        raise HTTPException(status_code=422, detail=f"fields: {exc}") from exc
+    try:
+        layer = page_layer.build(data, None)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail="the sample could not be read as an image") from exc
+    assignments = box_assign.assign(layer, template_fields)
+    out = {}
+    for fid, a in assignments.items():
+        x0, y0, x1, y1 = a.drawn_box
+        out[fid] = {
+            "value": a.value, "flags": sorted(a.flags), "drawn_box": list(a.drawn_box), "grown_box": list(a.grown_box) if a.grown_box else None,
+            "words": [{"box": list(b), "overflow": not (x0 <= (b[0] + b[2]) / 2 <= x1 and y0 <= (b[1] + b[3]) / 2 <= y1)} for b in a.word_boxes],
+            "contested": [list(b) for b in a.contested_boxes],
+        }
+    return {"source": layer.source, "fields": out}

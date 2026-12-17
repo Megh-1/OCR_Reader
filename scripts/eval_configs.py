@@ -58,7 +58,31 @@ def _layout(split: str, entry: dict, values: dict[str, str]):
     return page_pipeline.reread_headings(PageLayout(words, AIR_WAYBILL.fields), values, image)
 
 
-def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev") -> dict:
+_TEMPLATE_READS: dict[tuple[str, str], object] = {}
+
+
+def _template_read(split: str, entry: dict):
+    """The template reader run in-process on the page, as process_page runs it (orientation, preprocessing, identification with its
+    alignment, extract_page_fields): its PageExtraction - values, and the template scan when TEMPLATE_ASSIGN=grow - or None when no
+    template matched. Needs the database with the seeded templates. Cached per document."""
+    from app.modules import pipeline
+    from app.modules.template_store import get_template_version
+    from app.modules.type_identification import identify_document_type
+
+    key = (split, entry["doc_id"])
+    if key not in _TEMPLATE_READS:
+        d = EVAL / split
+        pages, _meta, layers = pipeline.prepare_document((d / entry["file"]).read_bytes(), entry["file"], None)
+        layer = layers[0]
+        page = page_prep.prepare_page(pages[0], layer).image_bytes
+        generic = preprocess_image(page, deskew=layer is None)
+        ident = identify_document_type(generic.image_bytes, None)
+        template = get_template_version(ident.template_id, ident.version) if ident.confirmed else None
+        _TEMPLATE_READS[key] = pipeline.extract_page_fields(template, page, generic, layer, ident.alignment) if template is not None else None
+    return _TEMPLATE_READS[key]
+
+
+def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev", template_scan: bool = False) -> dict:
     manifest, _labels, _v = load_split(split)
     docs = {}
     for entry in manifest:
@@ -71,11 +95,19 @@ def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev"
             sd = sres["docs"].get(entry["doc_id"])
             if sd and sd.get("status") == "ok":
                 others[sname] = {fid: f["value"] for fid, f in sd["fields"].items()}
+        scan = None
+        if template_scan and "crop" in seconds:  # the template reader runs here, on this code, instead of the saved crop reads
+            read = _template_read(split, entry)
+            others.pop("crop", None)
+            if read is not None:
+                others["crop"] = {fid: e.raw_text for fid, e in read.fields.items()}
+                scan = read.scan
         tiers = tier_fields(AIR_WAYBILL, {fid: (f["value"], f.get("source_text", "")) for fid, f in d["fields"].items()}, d["reader"], others, _page_text(split, entry),
-                           _layout(split, entry, {fid: f["value"] for fid, f in d["fields"].items()}))
+                           _layout(split, entry, {fid: f["value"] for fid, f in d["fields"].items()}), scan=scan, template_reader="crop" if scan is not None else None)
         docs[entry["doc_id"]] = {
             "status": "ok", "template_id": None,
-            "fields": {fid: {"value": t.value, "tier": t.tier, "engines": t.engines, "grounded": t.grounded, "associated": t.field_associated, "agreed": t.agreed, "reasons": t.reasons} for fid, t in tiers.items()},
+            "fields": {fid: {"value": t.value, "tier": t.tier, "engines": t.engines, "grounded": t.grounded, "associated": t.field_associated, "agreed": t.agreed, "reasons": t.reasons,
+                             "association_source": getattr(t.association, "source", None), "template_flags": (t.template_box or {}).get("flags")} for fid, t in tiers.items()},
         }
     return {"config": name, "docs": docs}
 
@@ -89,6 +121,8 @@ def main() -> int:
     ap.add_argument("--second-name", default="page_glmocr")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "data" / "eval_real" / "results" / "configs")
     ap.add_argument("--append", type=Path, default=None)
+    ap.add_argument("--template-scan", action="store_true",
+                    help="run the template reader in-process (this code, TEMPLATE_ASSIGN as set) instead of using --crop's saved reads; needs the seeded database")
     args = ap.parse_args()
     load = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
     primary, second, crop = load(args.primary), load(args.second), load(args.crop)
@@ -102,7 +136,7 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     chunks = []
     for name, prim, seconds in configs:
-        res = build(prim, seconds, name)
+        res = build(prim, seconds, name, template_scan=args.template_scan)
         (args.out_dir / (name.replace(" ", "_").replace("+", "and").replace("(", "").replace(")", "") + ".json")).write_text(json.dumps(res, indent=1), encoding="utf-8")
         sc = score(res, "dev")
         chunks.append(table(name, sc))

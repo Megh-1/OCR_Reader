@@ -329,6 +329,33 @@ RULE_ARTIFACT_CHARS: str = r"|_~[]{}/\:;`^" + "\u2014"
 # pulled into the value.
 TEXT_LAYER_MIN_WORD_OVERLAP: float = 0.5
 
+# Template scan (app/modules/box_assign.py). TEMPLATE_ASSIGN "crop" reads only inside each drawn box (as before); "grow" assigns the page's
+# words to fields from the boxes and recovers a value that spills out of its box; "grow_digital" does so on text-layer pages only and keeps
+# crop on scans and photos. Off until measured (docs/template-extraction.md).
+TEMPLATE_ASSIGN: str = os.environ.get("TEMPLATE_ASSIGN", "crop")
+
+
+def template_grows(text_layer: bool) -> bool:
+    """Whether the template scan reads a page: a text-layer page with "grow" or "grow_digital", any other page with "grow" only."""
+    return TEMPLATE_ASSIGN == "grow" or (TEMPLATE_ASSIGN == "grow_digital" and text_layer)
+# Growing along a line stops at a gap wider than GROW_MAX_GAP of the line's median character widths, or GROW_MAX_X (page width) past the
+# box; growing down (multiline fields) takes at most GROW_MAX_LINES more lines.
+GROW_MAX_GAP: float = float(os.environ.get("GROW_MAX_GAP", "2.0"))
+GROW_MAX_X: float = float(os.environ.get("GROW_MAX_X", "0.15"))
+GROW_MAX_LINES: int = int(os.environ.get("GROW_MAX_LINES", "6"))
+# Page scan + template scan on a matched, aligned page in page_first mode (app/modules/page_tiers.py), both needing TEMPLATE_ASSIGN=grow:
+# TEMPLATE_COMBINE compares each page engine's value with the text the template scan assigned to the field's box, extends the box's region
+# over the words that directly continue it when the engine's value is longer, and - on a text-layer page - keeps the printed text-layer
+# characters as the value (sent to review) when they disagree with the engines. TEMPLATE_BOX_ASSOCIATION lets a value equal to its box's
+# text count as associated with the field ("template_box") when the anchors passed, the alignment fitted, the field is not contested and
+# was not read through a registration shift. Both off until measured (docs/template-extraction.md).
+TEMPLATE_COMBINE: bool = os.environ.get("TEMPLATE_COMBINE", "0") == "1"
+TEMPLATE_BOX_ASSOCIATION: bool = os.environ.get("TEMPLATE_BOX_ASSOCIATION", "0") == "1"
+# A page of a batch uploaded with a chosen template (type_hint) that fails that template's anchors is always marked "no_match" (Results,
+# "set aside"). In page_first mode the page engines read it as any unmatched page. When they cannot (page mode off, no engine answered) it is
+# refused today; with TEMPLATE_HINT_FALLBACK it is identified again as if no template had been chosen and read by whatever matches.
+TEMPLATE_HINT_FALLBACK: bool = os.environ.get("TEMPLATE_HINT_FALLBACK", "0") == "1"
+
 # Embedded text is the document's own characters, so there is no recognition
 # uncertainty to report and Module 7's confidence gate is satisfied by
 # construction. That is only sound for text that really is digital-born - a

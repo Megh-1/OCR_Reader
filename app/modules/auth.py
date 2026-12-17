@@ -94,6 +94,7 @@ RULES: dict[tuple[str, str], Optional[str]] = {
     ("POST", "/templates"): "templates:write",
     ("POST", "/templates/suggest-checks"): "templates:write",
     ("POST", "/templates/test-check"): "templates:write",
+    ("POST", "/templates/test-assign"): "templates:write",
 }
 
 

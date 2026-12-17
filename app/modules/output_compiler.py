@@ -23,7 +23,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from PIL import Image
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from app.config import ORIGINAL_PAGE_JPEG_QUALITY, ORIGINAL_PAGE_MAX_LONG_EDGE_PX, REVIEW_IMAGE_JPEG_QUALITY, REVIEW_IMAGE_MAX_WIDTH
 from app.db import SessionLocal
@@ -117,7 +117,8 @@ def _audit_extraction(session, record: ExtractionResultRecord, compiled_result: 
     for field_id, f in compiled_result.fields.items():
         if f.approval_tier == "auto":
             auto[field_id] = {"basis": f.auto_basis or "rules", "engines": f.engines, "grounded": f.grounded,
-                              "field_associated": f.field_associated, "agreed": f.agreed}
+                              "field_associated": f.field_associated, "agreed": f.agreed,
+                              "association_source": (f.association or {}).get("source") if f.field_associated else None}
         else:
             held[field_id] = {"tier": f.approval_tier, "reasons": f.reasons}
     audit.record(
@@ -197,6 +198,9 @@ class ResultSummary(BaseModel):
     tier_counts: dict[str, int]
     has_image: bool
     quality_flags: list[str] = []  # advisory notes about the page image (page_quality.py); [] when none or not measured
+    # Uploaded with a chosen template: {"requested": template id, "status": "matched" | "no_match" | ...}; None without one.
+    template_hint: Optional[dict] = None
+    set_aside: bool = False  # a chosen template the page did not match: read another way, shown apart in Results
 
 
 def _require_result(result_id: int, principal: Principal) -> None:
@@ -209,7 +213,8 @@ def _require_result(result_id: int, principal: Principal) -> None:
 
 @router.get("/results", response_model=list[ResultSummary])
 def list_results(
-    limit: int = Query(50, ge=1, le=200), template_id: Optional[str] = None, principal: Principal = Depends(caller),
+    limit: int = Query(50, ge=1, le=200), template_id: Optional[str] = None, set_aside: Optional[bool] = None,
+    principal: Principal = Depends(caller),
 ) -> list[ResultSummary]:
     """Newest first. Selects columns explicitly so the stored page images are never loaded."""
     stmt = select(
@@ -219,6 +224,9 @@ def list_results(
     ).order_by(ExtractionResultRecord.id.desc()).limit(limit)
     if template_id is not None:
         stmt = stmt.where(ExtractionResultRecord.template_id == template_id)
+    if set_aside is not None:  # a chosen template the page did not match
+        status = ExtractionResultRecord.page_meta["template_hint"]["status"].astext
+        stmt = stmt.where(and_(status.isnot(None), status != "matched") if set_aside else or_(status.is_(None), status == "matched"))
     if principal.only_own is not None:
         stmt = stmt.where(ExtractionResultRecord.owner == principal.only_own)
     with SessionLocal() as session:
@@ -232,6 +240,8 @@ def list_results(
             id=rid, template_id=tid, version=version, extracted_at=extracted_at, overall_status=status,
             field_count=len(fields), tier_counts=counts, has_image=bool(has_image),
             quality_flags=((meta or {}).get("quality") or {}).get("flags", []),
+            template_hint=(meta or {}).get("template_hint"),
+            set_aside=((meta or {}).get("template_hint") or {}).get("status") not in (None, "matched"),
         ))
     return summaries
 

@@ -27,7 +27,7 @@ from app.models.text_layer import TextLayer
 from app.modules.alignment import Alignment, align_page
 from app.modules.auth import Principal, caller
 from app.modules import layer_registration
-from app.modules.field_extraction import FieldExtractionResult, _fields_on_page, extract_fields, extract_fields_from_text_layer
+from app.modules.field_extraction import FieldExtractionResult, _fields_on_page, extract_fields, extract_fields_from_text_layer, template_scan
 from app.modules.ingestion import IngestionError, IngestionMetadata, extract_text_layers, ingest_file
 from app.modules.output_compiler import compile_output, make_original_record, make_review_render, persist_result
 from app.modules.preprocessing import ProcessedImage, preprocess_image
@@ -108,6 +108,7 @@ class PageExtraction:
     engine: Optional[str] = None  # the registry engine whose model read the page (reader == "vlm")
     force_review: bool = False  # engine selection is in cold-start mode for this template: nothing on the page may reach auto
     registered: frozenset = frozenset()  # fields read through a text-layer registration shift: at most a spot check
+    scan: object = None  # box_assign.TemplateScan of the page (TEMPLATE_ASSIGN=grow), for the page-first readers to compare with
     field_boxes: dict = dc_field(default_factory=dict)  # field id -> the box it was read from, on review_image_bytes (the review evidence)
 
 
@@ -169,7 +170,8 @@ def extract_page_fields(
     agreement = plan.agreement if plan is not None else "off"
     if text_layer is not None:
         shifts = layer_registration.register_boxes(text_layer, _fields_on_page(template, alignment)) if config.TEXT_LAYER_REGISTRATION else {}
-        text_fields = extract_fields_from_text_layer(template.template_id, template.version, text_layer, alignment, shifts)
+        text_fields = extract_fields_from_text_layer(template.template_id, template.version, text_layer, alignment, shifts,
+                                                     image_bytes=generic.field_image_bytes)
         # The text layer is exact, but a template's boxes read it at fixed positions: a page whose typed values sit off their cells
         # (another print of the form, a form fed through the printer off-centre) reads a neighbour's words, and the alignment cannot
         # see it because it is fitted on the printed labels. Module 7 rejecting anything - a format, a check digit, a cross-field
@@ -192,6 +194,7 @@ def extract_page_fields(
             force_review=forced,
             registered=frozenset(shifts),
             field_boxes=_field_boxes(template, alignment, shifts),
+            scan=_scan(template, generic.field_image_bytes, text_layer, alignment, shifts),
         )
     reader = "ocr"
     if vlm.enabled(template):
@@ -221,7 +224,35 @@ def extract_page_fields(
         reader=reader,
         force_review=forced,
         field_boxes=_field_boxes(template, alignment),
+        scan=_scan(template, processed.field_image_bytes, None, alignment),
     )
+
+
+def _scan_regions(extraction: PageExtraction, page_first) -> dict:
+    """Each field's template-scan region (drawn box, grown box, box_assign's flags) for the review evidence: from the page-first tiers when
+    the page engines read the page, else from the template reader. Empty when the template scan did not run (TEMPLATE_ASSIGN=crop)."""
+    regions = {}
+    if page_first is not None:
+        for fid, t in page_first.tiers.items():
+            if t.template_box and t.template_box.get("grown_box"):
+                regions[fid] = {"drawn_box": t.template_box["drawn_box"], "grown_box": t.template_box["grown_box"], "flags": t.template_box["flags"]}
+        return regions
+    for fid, e in extraction.fields.items():
+        a = getattr(e, "assignment", None)
+        if a and a.get("grown_box") and a.get("source") == "page_words":
+            regions[fid] = {"drawn_box": a["drawn_box"], "grown_box": a["grown_box"], "flags": a["flags"]}
+    return regions
+
+
+def _scan(template: TemplateOut, image_bytes: bytes, text_layer: Optional[TextLayer], alignment: Optional[Alignment], shifts=None):
+    """The page's template scan when TEMPLATE_ASSIGN=grow (else None). Never stops the page: without it the boxes are simply not compared."""
+    if not config.template_grows(text_layer=text_layer is not None):
+        return None
+    try:
+        return template_scan(template, image_bytes, text_layer, alignment, shifts)
+    except Exception:  # noqa: BLE001
+        log.exception("template %s: the template scan failed; the page-first readers are not compared with its boxes", template.template_id)
+        return None
 
 
 def _original_record(original_page: bytes) -> Optional[dict]:
@@ -312,6 +343,12 @@ def process_page(
             vlm_bytes=vlm_bytes,
             template_boxes=_field_boxes(matched_template, identification.alignment) if matched_template is not None else None,
         )
+
+    # A chosen template the page does not match is recorded on the result, whichever way the page is then read.
+    hint = {"requested": type_hint, "status": "matched" if identification.confirmed else (identification.reason or "no_match")} if type_hint else None
+    if page_first is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK:
+        log.info("page %d: does not match the chosen template %s (%s); identifying it as if none had been chosen", page_index, type_hint, identification.reason)
+        identification = identify_document_type(processed.image_bytes, None)
 
     if page_first is None and not identification.confirmed:
         queue_id = enqueue_new_template_needed(type_hint, identification.reason)
@@ -414,6 +451,11 @@ def process_page(
     page_meta = page_prep.page_meta(prep, vlm_info, read_by_page_engines=page_first is not None)
     if field_boxes:
         page_meta["field_boxes"] = field_boxes
+    if hint is not None:
+        page_meta["template_hint"] = hint
+    scan_regions = _scan_regions(extraction, page_first)
+    if scan_regions:
+        page_meta["template_scan"] = scan_regions
     result_id = persist_result(
         compiled,
         page_image=review_image,

@@ -96,6 +96,17 @@ def decide(field: dict, box: Optional[list], words) -> dict:
     return _outcome("ambiguous", text, candidates=matches) if matches else _outcome("not_found", text)
 
 
+def with_region(outcome: dict, region: Optional[dict], field: dict) -> dict:
+    """The template scan's region on top of the evidence: where the box was read from its box, the highlight is the region it grew to, with
+    the drawn box and box_assign's flags beside it for the reviewer (overflow shaded, "contested"). And how the value was tied to its field."""
+    if region and region.get("grown_box") and outcome["status"] == "template" and _sane(region["grown_box"]):
+        outcome = {**outcome, "boxes": [list(region["grown_box"])], "drawn_box": list(region.get("drawn_box") or []), "flags": list(region.get("flags") or [])}
+    elif region:
+        outcome = {**outcome, "flags": list(region.get("flags") or [])}
+    source = (field.get("association") or {}).get("source") if field.get("field_associated") else None
+    return {**outcome, "association_source": source}
+
+
 def evidence_for(session, pairs: Iterable[tuple[int, str]]) -> dict[tuple[int, str], dict]:
     """(result id, field id) -> evidence. Each result's row and words are loaded once, whatever the number of its fields."""
     by_result: dict[int, set[str]] = {}
@@ -119,12 +130,13 @@ def evidence_for(session, pairs: Iterable[tuple[int, str]]) -> dict[tuple[int, s
             return cache[0]
 
         boxes = (row.page_meta or {}).get("field_boxes") if row.template_matched else None
+        regions = ((row.page_meta or {}).get("template_scan") or {}) if row.template_matched else {}
         for field_id in by_result[row.id]:
             field = (row.fields or {}).get(field_id)
             if field is None or row.md5 is None:
                 out[(row.id, field_id)] = _outcome("no_image" if field is not None else "missing")
             else:
-                out[(row.id, field_id)] = decide(field, (boxes or {}).get(field_id), words)
+                out[(row.id, field_id)] = with_region(decide(field, (boxes or {}).get(field_id), words), regions.get(field_id), field)
     for result_id, field_ids in by_result.items():
         for field_id in field_ids:
             out.setdefault((result_id, field_id), _outcome("missing"))

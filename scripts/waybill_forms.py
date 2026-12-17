@@ -143,9 +143,9 @@ AIR_WAYBILL_BKK = TemplateIn(
 
         # --- parties: name is the first typed line, address the rest ---------------------------------
         _field("shipper_name", "Shipper Name", (0.030, 0.0460, 0.474, 0.0590)),
-        _field("shipper_address", "Shipper Address", (0.030, 0.0590, 0.474, 0.1050)),
+        _field("shipper_address", "Shipper Address", (0.030, 0.0590, 0.474, 0.1050), multiline=True),
         _field("consignee_name", "Consignee Name", (0.030, 0.1275, 0.474, 0.1395)),
-        _field("consignee_address", "Consignee Address", (0.030, 0.1395, 0.474, 0.1920)),
+        _field("consignee_address", "Consignee Address", (0.030, 0.1395, 0.474, 0.1920), multiline=True),
         _field("agent_name", "Issuing Agent", (0.030, 0.2100, 0.474, 0.2400)),
         _field("agent_iata_code", "Agent IATA Code", (0.030, 0.2515, 0.2465, 0.2665), AGENT_IATA),
 
@@ -161,7 +161,7 @@ AIR_WAYBILL_BKK = TemplateIn(
         _field("charges_code", "Charges Code", (0.5420, 0.3050, 0.5800, 0.3205), r"^[A-Z]{2}$"),
         _field("declared_value_carriage", "Declared Value for Carriage", (0.6945, 0.3050, 0.8265, 0.3205), DECLARED_VALUE),
         _field("declared_value_customs", "Declared Value for Customs", (0.8275, 0.3050, 0.9610, 0.3205), DECLARED_VALUE),
-        _field("accounting_information", "Accounting Information", (0.478, 0.2115, 0.960, 0.2665)),
+        _field("accounting_information", "Accounting Information", (0.478, 0.2115, 0.960, 0.2665), multiline=True),
 
         # --- cargo line: the first row under the column headings, one column per box ------------------
         _field("pieces_rcp", "No. of Pieces (RCP)", (0.0285, 0.4150, 0.0780, 0.4350), r"^\d{1,4}$"),
@@ -173,7 +173,7 @@ AIR_WAYBILL_BKK = TemplateIn(
         _field("total_charge", "Total", (0.5615, 0.4150, 0.6865, 0.4350), NUMBER),
         # The whole goods cell, read once. This field keeps the description; the next two are selected from the
         # same read. Neither the HS code nor an invoice is on every waybill, so both may be absent.
-        _field("nature_of_goods", "Nature and Quantity of Goods", (0.6970, 0.4150, 0.9610, 0.6150), extract_pattern=DESCRIPTION),
+        _field("nature_of_goods", "Nature and Quantity of Goods", (0.6970, 0.4150, 0.9610, 0.6150), extract_pattern=DESCRIPTION, multiline=True),
         _field("hs_code", "HS Code", (0.6970, 0.4150, 0.9610, 0.6150), HS_CODE_VALID,
                from_field="nature_of_goods", extract_pattern=HS_CODE, optional=True),
         _field("invoice_reference", "Invoice Reference", (0.6970, 0.4150, 0.9610, 0.6150), r"^[A-Z0-9][A-Z0-9/\- ]{3,25}$",

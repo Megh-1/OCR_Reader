@@ -27,19 +27,24 @@ Word = tuple[str, tuple[float, float, float, float]]
 
 
 @lru_cache(maxsize=64)
-def _words_cached(digest: str, image_bytes: bytes) -> tuple[Word, ...]:  # noqa: ARG001 - the digest is the cache key, the bytes are the input
+def _words_cached(digest: str, image_bytes: bytes) -> tuple[tuple[str, tuple[float, float, float, float], float], ...]:  # noqa: ARG001 - the digest is the cache key, the bytes are the input
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     width, height = image.size
     data = pytesseract.image_to_data(image, config="--psm 6", output_type=pytesseract.Output.DICT)
-    words: list[Word] = []
+    words = []
     for text, conf, x, y, w, h in zip(data["text"], data["conf"], data["left"], data["top"], data["width"], data["height"]):
         if not text.strip() or float(conf) < 0:
             continue
-        words.append((text.strip(), (x / width, y / height, (x + w) / width, (y + h) / height)))
+        words.append((text.strip(), (x / width, y / height, (x + w) / width, (y + h) / height), float(conf)))
     return tuple(words)
 
 
 def page_words(image_bytes: bytes) -> tuple[Word, ...]:
+    return tuple((t, b) for t, b, _c in _words_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes))
+
+
+def page_words_with_confidence(image_bytes: bytes) -> tuple[tuple[str, tuple[float, float, float, float], float], ...]:
+    """page_words with Tesseract's confidence (0-100) for each word: the same single, cached read."""
     return _words_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes)
 
 
@@ -50,11 +55,16 @@ def region_words(image_bytes: bytes, region: tuple[float, float, float, float]) 
     """The words Tesseract reads in `region` (page fractions) of the page, enlarged REGION_SCALE times, in fractions of the whole page.
     `image_bytes` is the OCR rendering the page's words came from (preprocessing.field_image_bytes: CLAHE-equalised), so the same
     contrast profile is used. Cached per image and area, like page_words."""
+    return [(t, b) for t, b, _c in region_words_with_confidence(image_bytes, region)]
+
+
+def region_words_with_confidence(image_bytes: bytes, region: tuple[float, float, float, float]) -> list[tuple[str, tuple[float, float, float, float], float]]:
+    """region_words with Tesseract's confidence (0-100) for each word: the same single, cached read."""
     return list(_region_cached(hashlib.sha1(image_bytes).hexdigest(), image_bytes, tuple(round(v, 4) for v in region)))
 
 
 @lru_cache(maxsize=256)
-def _region_cached(digest: str, image_bytes: bytes, region: tuple[float, float, float, float]) -> tuple[Word, ...]:  # noqa: ARG001
+def _region_cached(digest: str, image_bytes: bytes, region: tuple[float, float, float, float]) -> tuple:  # noqa: ARG001
     image = Image.open(io.BytesIO(image_bytes)).convert("L")
     width, height = image.size
     x0, y0 = max(0, int(region[0] * width)), max(0, int(region[1] * height))
@@ -64,12 +74,12 @@ def _region_cached(digest: str, image_bytes: bytes, region: tuple[float, float, 
     crop = image.crop((x0, y0, x1, y1))
     crop = crop.resize((crop.width * REGION_SCALE, crop.height * REGION_SCALE), Image.LANCZOS)
     data = pytesseract.image_to_data(crop, config="--psm 11", output_type=pytesseract.Output.DICT)
-    words: list[Word] = []
+    words = []
     for text, conf, x, y, w, h in zip(data["text"], data["conf"], data["left"], data["top"], data["width"], data["height"]):
         if not text.strip() or float(conf) < 0:
             continue
         s = REGION_SCALE
-        words.append((text.strip(), ((x0 + x / s) / width, (y0 + y / s) / height, (x0 + (x + w) / s) / width, (y0 + (y + h) / s) / height)))
+        words.append((text.strip(), ((x0 + x / s) / width, (y0 + y / s) / height, (x0 + (x + w) / s) / width, (y0 + (y + h) / s) / height), float(conf)))
     return tuple(words)
 
 

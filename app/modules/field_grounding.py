@@ -128,6 +128,7 @@ class Association:
     label: str = ""
     label_box: list[float] = dc_field(default_factory=list)
     value_boxes: list[list[float]] = dc_field(default_factory=list)
+    source: str = "label"  # "label" (found under its printed heading) | "template_box" (equal to the text of its matched template box)
 
     @property
     def confirmed(self) -> bool:

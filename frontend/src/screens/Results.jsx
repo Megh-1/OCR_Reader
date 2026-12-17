@@ -26,15 +26,18 @@ export default function Results({ param }) {
   const [listState, setListState] = useState('loading');
   const [detail, setDetail] = useState(null);
   const [exporting, setExporting] = useState(false);
+  // "Set aside": pages of a batch uploaded with a chosen template that did not match it, read another way.
+  const [setAsideOnly, setSetAsideOnly] = useState(false);
 
   useEffect(() => {
-    listResults(80)
+    setListState('loading');
+    listResults(80, setAsideOnly ? true : null)
       .then((l) => {
         setList(l);
         setListState('ready');
       })
       .catch(() => setListState('error'));
-  }, []);
+  }, [setAsideOnly]);
 
   const selectedId = param ? Number(param) : list[0]?.id;
 
@@ -79,7 +82,19 @@ export default function Results({ param }) {
 
       <div className="grid min-h-0 flex-1 grid-cols-[304px_minmax(0,1fr)]">
         <aside aria-label="Documents" className="scroll-thin min-h-0 overflow-y-auto border-r border-border bg-surface">
-          {listState === 'ready' && list.length === 0 && (
+          <div role="group" aria-label="Show" className="flex gap-1 border-b border-border p-2">
+            <Button size="sm" variant={setAsideOnly ? 'ghost' : 'secondary'} aria-pressed={!setAsideOnly} onClick={() => setSetAsideOnly(false)}>
+              All
+            </Button>
+            <Button size="sm" variant={setAsideOnly ? 'secondary' : 'ghost'} aria-pressed={setAsideOnly} onClick={() => setSetAsideOnly(true)}
+              title="Pages that did not match the template chosen for their upload">
+              Set aside
+            </Button>
+          </div>
+          {listState === 'ready' && list.length === 0 && setAsideOnly && (
+            <EmptyState icon={FileSearch} title="Nothing set aside">Every page uploaded with a chosen template matched it.</EmptyState>
+          )}
+          {listState === 'ready' && list.length === 0 && !setAsideOnly && (
             <EmptyState icon={FileSearch} title="No results yet">
               Upload a document and every page that is read will appear here.
             </EmptyState>
@@ -124,6 +139,11 @@ function ResultListItem({ result: r, selected }) {
           #{r.id} · {r.template_id}
         </span>
         <span className="flex shrink-0 gap-1">
+          {r.set_aside ? (
+            <Badge tone="warning" size="sm" title={`Uploaded as ${r.template_hint?.requested}, but the page did not match that template`}>
+              Template: no match
+            </Badge>
+          ) : null}
           {scanWarnings(r.quality_flags).length ? (
             <Badge tone="warning" size="sm" title={`Check the scan: ${scanWarnings(r.quality_flags).join(', ')}`}>
               Check scan

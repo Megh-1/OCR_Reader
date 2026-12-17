@@ -70,6 +70,13 @@ export function createTemplate(payload) {
     body: JSON.stringify(payload),
   });
 }
+/** The template scan of the boxes being drawn, run on the sample image they are drawn on (nothing is stored). */
+export function testTemplateAssign(imageBlob, fields) {
+  const form = new FormData();
+  form.append('file', imageBlob, 'sample.png');
+  form.append('fields', JSON.stringify(fields));
+  return requestJson('/templates/test-assign', { method: 'POST', body: form });
+}
 export const listTemplates = () => requestJson('/templates');
 export const getTemplate = (templateId) => requestJson(`/templates/${encodeURIComponent(templateId)}`);
 export const listTemplateVersions = (templateId) => requestJson(`/templates/${encodeURIComponent(templateId)}/versions`);
@@ -77,7 +84,8 @@ export const getTemplateVersion = (templateId, version) =>
   requestJson(`/templates/${encodeURIComponent(templateId)}/versions/${version}`);
 
 // --- results (Module 8) --------------------------------------------------------------
-export const listResults = (limit = 60) => requestJson(`/results?limit=${limit}`);
+export const listResults = (limit = 60, setAside = null) =>
+  requestJson(`/results?limit=${limit}${setAside === null ? '' : `&set_aside=${setAside}`}`);
 export const getExtractionResult = (resultId) => requestJson(`/results/${resultId}`);
 export const resultImageUrl = (resultId) => `/results/${resultId}/image`;
 export const resultOriginalUrl = (resultId) => `/results/${resultId}/original`;

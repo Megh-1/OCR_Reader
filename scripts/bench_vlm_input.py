@@ -344,7 +344,11 @@ def main() -> int:
     ap.add_argument("--timeout-min", type=float, default=60, help="give up on one mode's run after this long")
     ap.add_argument("--docs", default="", help="comma-separated doc ids: only these (a quick smoke run before the real one; its numbers are not a result)")
     ap.add_argument("--out-dir", type=Path, default=RESULTS / "vlm_input")
+    from scripts import template_switches
+
+    template_switches.add_option(ap)
     args = ap.parse_args()
+    switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
 
     from app.config import DATABASE_URL, REDIS_URL
 
@@ -378,6 +382,7 @@ def main() -> int:
             print(f"repeat {rep + 1}/{args.repeats}: {mode} ...", flush=True)
             run = run_mode(mode, files, slot, args.workers, args.warmup, args.timeout_min * 60)
             run["repeat"] = rep + 1
+            run["template_switches"] = switches  # the API and workers above were started with these (template_switches.apply)
             runs.append(run)
             (args.out_dir / f"{args.set}_{mode}_{rep + 1}.json").write_text(json.dumps(run, indent=1), encoding="utf-8")
             slot += 1

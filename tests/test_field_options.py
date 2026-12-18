@@ -138,9 +138,14 @@ def test_a_derived_field_is_not_read_from_its_own_box(monkeypatch):
     assert out["hs"].raw_text == "61099020"
 
 
-def test_the_text_layer_path_applies_the_same_options(monkeypatch):
+@pytest.mark.parametrize("assign", ["crop", "grow_digital"])  # the box read, and the template scan (the default on a text-layer page)
+def test_the_text_layer_path_applies_the_same_options(monkeypatch, assign):
+    from app import config
+    from app.schemas.template import TemplateHints
+
+    monkeypatch.setattr(config, "TEMPLATE_ASSIGN", assign)
     fields = [field("goods", bbox=(0.1, 0.1, 0.9, 0.2)), field("hs", from_field="goods", extract_pattern=HS)]
-    template = type("T", (), {"fields": fields, "template_id": "t", "version": 1})()
+    template = type("T", (), {"fields": fields, "template_id": "t", "version": 1, "hints": TemplateHints()})()
     monkeypatch.setattr(field_extraction, "get_template_version", lambda *a: template)
     words = tuple(TextWord(t, (0.12 + i * 0.05, 0.12, 0.16 + i * 0.05, 0.14)) for i, t in enumerate(["JACKETS", "HS", "CODE:", "6109", "9020"]))
 

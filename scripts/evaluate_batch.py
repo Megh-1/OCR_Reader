@@ -29,6 +29,10 @@ Usage:
 
 The template store behind the API must already hold the templates the ground truth
 names (docker compose exec app python scripts/seed_templates.py).
+
+The numbers depend on the template switches the API was STARTED with (TEMPLATE_ASSIGN, TEMPLATE_COMBINE, TEMPLATE_BOX_ASSOCIATION,
+TEMPLATE_HINT_FALLBACK); this script cannot see or set them. Start that API with all four set explicitly
+(scripts/template_switches.py: A = all off, B = the app default) and name the configuration in the results.
 """
 
 from __future__ import annotations

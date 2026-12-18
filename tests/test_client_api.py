@@ -295,6 +295,12 @@ def test_once_a_person_confirms_every_value_the_awb_is_completed(
 
 
 def test_a_page_no_reader_could_place_awaits_review(client, redis_conn, monkeypatch):
+    # Without TEMPLATE_HINT_FALLBACK (on by default since configuration B), the page with an unknown hint is not identified again: the
+    # mocked OCR here has no word boxes, which landmark alignment on a second identification needs and real Tesseract always gives.
+    # The fallback's own path is tested in tests/test_pipeline.py and tests/test_template_hint.py.
+    from app import config
+
+    monkeypatch.setattr(config, "TEMPLATE_HINT_FALLBACK", False)
     awb_id = read_awb(
         client, redis_conn, monkeypatch, type_hint=f"no_such_type_{uuid.uuid4().hex}"
     )

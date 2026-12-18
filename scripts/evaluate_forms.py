@@ -135,7 +135,11 @@ def main() -> None:
     ap.add_argument("--forms", default="B", help="label form letters to evaluate, e.g. B or BS")
     ap.add_argument("--only", nargs="*", help="label file number prefixes, e.g. 08 11")
     ap.add_argument("--show-wrong", action="store_true")
+    from scripts import template_switches
+
+    template_switches.add_option(ap)
     args = ap.parse_args()
+    switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
     forms = importlib.import_module("scripts.waybill_forms")
     seeded = importlib.import_module("scripts.seed_templates").ALL_TEMPLATES  # the Mumbai-printer `air_waybill` lives there
     template_in = next(t for t in [*forms.ALL, *seeded] if t.template_id == args.template)

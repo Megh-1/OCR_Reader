@@ -39,9 +39,15 @@ FIELDS = [
 WORDS = _line("ACME TEST EXPORTS", 0.10, 0.20) + _line("SPARE PARTS", 0.10, 0.50) + _line("HS CODE: 610910", 0.10, 0.514)
 
 
-def test_crop_stays_the_default_and_cuts_an_overflowing_value(monkeypatch):
+def test_configuration_b_is_the_default():
+    assert (config.TEMPLATE_ASSIGN, config.TEMPLATE_COMBINE, config.TEMPLATE_BOX_ASSOCIATION, config.TEMPLATE_HINT_FALLBACK) == (
+        "grow_digital", True, True, True)
+    assert config.template_grows(text_layer=True) and not config.template_grows(text_layer=False)  # scans and photos keep crop
+
+
+def test_crop_cuts_an_overflowing_value(monkeypatch):
     _template(monkeypatch, FIELDS)
-    assert config.TEMPLATE_ASSIGN == "crop"
+    monkeypatch.setattr(config, "TEMPLATE_ASSIGN", "crop")
     out = extract_fields_from_text_layer("t", 1, TextLayer(words=tuple(WORDS)))
     assert out["shipper_name"].raw_text == "ACME" and out["shipper_name"].assignment is None  # cut off at the box
 

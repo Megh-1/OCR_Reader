@@ -36,7 +36,15 @@ TEST = ROOT / "data" / "eval_real" / "test"
 RESULTS = ROOT / "data" / "eval_real" / "results"
 REPORT = ROOT / "docs" / "reader-results.md"
 ENGINES_FILE = "config/reader_engines.json"
-DEFAULTS = {"READER_MODE": "page_first", "READER_PAGE_ENGINES": "page_qwen3vl,page_glmocr", "READER_CROP_ENGINE": "template_path", "READER_PAGE_HALVES": "1"}
+from template_switches import CONFIGS as TEMPLATE_CONFIGS  # noqa: E402
+
+# What production runs (deploy/docker-compose.prod.yml with deploy/pilot.env.example), so the final test measures what is shipped: page
+# mode with both page engines and the template path as crop reader, no half-page reads (docs/halves-benchmark.md), and the template
+# switches of configuration B (docs/template-ab-benchmark.md). Every run sets every one of these, so no run depends on the defaults the
+# app's code happens to have; "current" takes each from the environment when set. The page engines are the same in
+# config/reader_engines.json and the production file apart from how the model server's address is given.
+DEFAULTS = {"READER_MODE": "page_first", "READER_PAGE_ENGINES": "page_qwen3vl,page_glmocr", "READER_CROP_ENGINE": "template_path", "READER_PAGE_HALVES": "0",
+            **TEMPLATE_CONFIGS["B"]}
 SETTING_KEYS = (*DEFAULTS, "READER_ENGINES_FILE")
 WORKERS = 2
 

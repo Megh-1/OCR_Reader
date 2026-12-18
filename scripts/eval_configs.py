@@ -122,8 +122,12 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=ROOT / "data" / "eval_real" / "results" / "configs")
     ap.add_argument("--append", type=Path, default=None)
     ap.add_argument("--template-scan", action="store_true",
-                    help="run the template reader in-process (this code, TEMPLATE_ASSIGN as set) instead of using --crop's saved reads; needs the seeded database")
+                    help="run the template reader in-process (this code, with --template-config's switches) instead of using --crop's saved reads; needs the seeded database")
+    from scripts import template_switches
+
+    template_switches.add_option(ap)
     args = ap.parse_args()
+    switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
     load = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
     primary, second, crop = load(args.primary), load(args.second), load(args.crop)
     configs = [
@@ -134,6 +138,7 @@ def main() -> int:
         (f"{args.primary_name} + {args.second_name} + crop", primary, {args.second_name: second, "crop": crop}),
     ]
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    (args.out_dir / "template_switches.json").write_text(json.dumps(switches, indent=1), encoding="utf-8")
     chunks = []
     for name, prim, seconds in configs:
         res = build(prim, seconds, name, template_scan=args.template_scan)
@@ -143,7 +148,7 @@ def main() -> int:
         print(chunks[-1] + "\n")
     if args.append:
         with args.append.open("a", encoding="utf-8") as fh:
-            fh.write("\n## Tiers per configuration (Step 4), DEV\n\n" + "\n\n".join(chunks) + "\n")
+            fh.write(f"\n## Tiers per configuration (Step 4), DEV, template switches {switches['name']}\n\n" + "\n\n".join(chunks) + "\n")
     return 0
 
 

@@ -70,3 +70,7 @@ One field got worse under B: `prepaid_weight_charge` on digital, 4 right to 3. T
 
 One repeat of 4 digital and 4 scan documents. A ±2-field difference is within what this can resolve; +16 auto-approved with 0 wrong
 at auto on digital is not. Whether B becomes the default is a decision for the reviewers; this run does not change any default.
+
+**Decision (2026-12-18):** B is the default from this date (app/config.py, `.env.example`, `deploy/`). A remains available by setting
+`TEMPLATE_ASSIGN=crop` and `TEMPLATE_COMBINE`, `TEMPLATE_BOX_ASSOCIATION`, `TEMPLATE_HINT_FALLBACK` to `0`. Replays and benchmarks name the configuration they measure with
+`--template-config A|B|env` (scripts/template_switches.py; default A), so a measurement never depends on the app's defaults.

@@ -126,7 +126,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--corpus-dir", type=Path, default=PROJECT_ROOT / "tests" / "fixtures" / "synthetic_awb")
     parser.add_argument("--files", nargs="*", default=DEFAULT_FILES)
+    from scripts import template_switches
+
+    template_switches.add_option(parser)
     args = parser.parse_args()
+    switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
 
     ground_truth = json.loads((args.corpus_dir / "ground_truth.json").read_text(encoding="utf-8"))
     template = get_latest_template("air_waybill")

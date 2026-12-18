@@ -382,3 +382,53 @@ def test_the_cross_terms_follow_a_tilted_page_when_enabled_and_are_absent_when_o
     monkeypatch.setattr(AL, "ALIGN_MAX_CROSS", 0.0)
     b = fit_alignment(lm, words)
     assert (b.kx, b.ky) == (0.0, 0.0)
+
+
+# ------------------------------------------------------------------------------------------------ malformed word data: no alignment, never a failure
+
+import app.modules.alignment as alignment_module  # noqa: E402
+from app.modules.alignment import read_page_words  # noqa: E402
+
+GOOD_WORD = {"text": ["negotiable"], "conf": [95], "left": [20], "top": [40], "height": [10]}
+
+
+@pytest.mark.parametrize("data", [
+    {"text": ["John", "Doe"], "conf": [95, 92]},  # no positions at all (an OCR mock that only reads text)
+    None,
+    "not a dict",
+    {**GOOD_WORD, "left": None},
+    {**GOOD_WORD, "left": [20, 30]},  # columns of different lengths
+], ids=["no_positions", "none", "string", "position_not_a_list", "ragged"])
+def test_malformed_word_data_gives_no_words_and_no_exception(monkeypatch, data):
+    monkeypatch.setattr(alignment_module.pytesseract, "image_to_data", Mock(return_value=data))
+    assert read_page_words(Image.new("RGB", (200, 200), "white")) == []
+
+
+def test_one_unreadable_word_is_skipped_and_the_rest_are_kept(monkeypatch):
+    data = {"text": ["negotiable", "waybill"], "conf": [95, 95], "left": ["x", 100], "top": [40, 40], "height": [10, 10]}
+    monkeypatch.setattr(alignment_module.pytesseract, "image_to_data", Mock(return_value=data))
+    assert [w.text for w in read_page_words(Image.new("RGB", (200, 200), "white"))] == ["waybill"]
+
+
+def test_a_page_with_malformed_word_data_is_identified_without_alignment(client, unique_doc_type, monkeypatch):
+    save_with_landmarks(client, unique_doc_type, template_landmarks())
+    monkeypatch.setattr(alignment_module.pytesseract, "image_to_data", Mock(return_value={"text": ["John"], "conf": [95]}))
+    seen = []
+    monkeypatch.setattr(type_identification, "_score_anchor", lambda image, anchor: seen.append(anchor.bbox) or 100.0)
+
+    result = identify_document_type(blank_image_bytes(), type_hint=unique_doc_type)
+
+    assert result.confirmed is True and result.alignment is None
+    assert seen == [(0.10, 0.10, 0.40, 0.15)]  # read at the stored box, as a template without landmarks is
+
+
+def test_a_page_with_malformed_word_data_is_processed_not_failed(client, unique_doc_type, monkeypatch):
+    import app.modules.pipeline as pipeline
+
+    save_with_landmarks(client, unique_doc_type, template_landmarks())
+    monkeypatch.setattr(alignment_module.pytesseract, "image_to_data", Mock(return_value={"text": ["John"], "conf": [95]}))
+    monkeypatch.setattr(type_identification, "_score_anchor", lambda image, anchor: 100.0)
+
+    page = pipeline.process_page(blank_image_bytes((612, 792)), 0, unique_doc_type)  # raised KeyError: 'left' before
+
+    assert page.confirmed is True and page.alignment is None

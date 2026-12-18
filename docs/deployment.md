@@ -109,8 +109,9 @@ On the app host, with Docker and the compose plugin installed and this repositor
    the pilot reads; the `.env.example` at the repository root is for development. For `TLS_MODE=acme`, point the DNS name at
    the host and open ports 80 and 443. For `internal`, open 443 (and 80 for the redirect).
 2. **Start.** `dc up -d --build --wait`. The first build takes several minutes. `app` runs the database migrations (`alembic upgrade head`) before it answers, and the workers wait for it.
-3. **Templates.** `dc exec app python scripts/seed_templates.py` writes the checked-in templates: the AWB ones and
-   `bits_goa_id_card`, an ID card template the tests use, which only matches that card and does no harm. It writes a new version only for a template whose checked-in definition differs from its latest stored one, so running it again is harmless; an archived template stays archived.
+3. **Templates.** `dc exec app python scripts/seed_templates.py --only air_waybill,air_waybill_routing,air_waybill_bkk`
+   writes the checked-in AWB templates. Always give `--only`: without it the script also writes `bits_goa_id_card`, an ID
+   card template the tests use, which a pilot must not have. A misspelt id stops it before anything is written. It writes a new version only for a template whose checked-in definition differs from its latest stored one, so running it again is harmless; an archived template stays archived.
 4. **First admin.** `dc exec app python scripts/manage_access.py create-user <name> --role admin` asks for the password
    twice (it is not echoed). Run it in a terminal: without one (`dc exec -T`), the password is read from standard input instead. Further staff accounts are made the same way, with `--role operator` or `--role reviewer`.
 5. **API key for the client system.** Run `dc exec app python scripts/manage_access.py create-key <client> --days 90`. The key is printed once: hand it over through the client's secret store, never by email or chat. The default scopes are `upload,documents:read,export`; revoke with `revoke-key <id>`, and list everything with `list`.
@@ -207,7 +208,8 @@ back, the old API key and admin password worked, the old root still validated, a
 2. `scripts/backup.sh`. This backup is also the rollback.
 3. `git fetch && git checkout <release>`, then set `IMAGE_TAG=<release>` in `deploy/pilot.env`.
 4. `dc up -d --build --wait`. The API migrates the database before it answers. Workers on the old image finish their current document when stopped (SIGTERM; RQ finishes the job in hand, and the compose file allows up to 10 minutes) and are replaced.
-5. `dc exec app python scripts/seed_templates.py`: it prints `wrote` for each template that changed in this release and `unchanged` for the rest.
+5. `dc exec app python scripts/seed_templates.py --only air_waybill,air_waybill_routing,air_waybill_bkk`: it prints `wrote`
+   for each template that changed in this release and `unchanged` for the rest.
 6. Run the checks from step 6 of first-time setup.
 
 **Rollback.** Migrations are not guaranteed to run backwards. To roll back:

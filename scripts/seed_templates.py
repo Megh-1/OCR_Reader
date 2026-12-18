@@ -8,6 +8,7 @@ way to author a NEW document type; this file is the checked-in record of the
 ones already validated against real documents.
 
     python scripts/seed_templates.py                  # seed configured DATABASE_URL
+    python scripts/seed_templates.py --only air_waybill,air_waybill_routing,air_waybill_bkk   # only these (a pilot)
     python scripts/seed_templates.py --list           # show what's defined here
 
 Templates are append-only (Module 4): a template whose definition here differs
@@ -365,13 +366,29 @@ def seed(templates: list[TemplateIn] = ALL_TEMPLATES) -> list[tuple[str, int, bo
     return out
 
 
+def select(only: str | None) -> list[TemplateIn]:
+    """The templates named in `only` (comma-separated ids, in ALL_TEMPLATES order), or all of them. An unknown id is an error, so a
+    typo never quietly seeds less than was asked for."""
+    if only is None:
+        return list(ALL_TEMPLATES)
+    wanted = [t.strip() for t in only.split(",") if t.strip()]
+    known = {t.template_id for t in ALL_TEMPLATES}
+    unknown = [t for t in wanted if t not in known]
+    if unknown or not wanted:
+        raise SystemExit(f"--only: unknown or no template id(s) {', '.join(unknown) or '(none given)'}; defined: {', '.join(sorted(known))}")
+    return [t for t in ALL_TEMPLATES if t.template_id in wanted]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--list", action="store_true", help="print the defined templates and exit")
+    parser.add_argument("--only", metavar="IDS", help="comma-separated template ids to seed (default: all); "
+                        "a pilot leaves out bits_goa_id_card, the ID card template the tests use")
     args = parser.parse_args()
+    templates = select(args.only)
 
     if args.list:
-        for template in ALL_TEMPLATES:
+        for template in templates:
             print(f"{template.template_id}: {len(template.anchors)} anchor(s), {len(template.fields)} field(s)")
             for field in template.fields:
                 print(f"    {field.id:15} {field.data_type:8} floor={field.confidence_floor}  {field.validation_regex}")
@@ -382,7 +399,7 @@ def main() -> None:
     from app import config
 
     print(f"seeding {make_url(config.DATABASE_URL).render_as_string(hide_password=True)}")  # never echo the database password
-    for template_id, version, written in seed():
+    for template_id, version, written in seed(templates):
         print(f"  {'wrote' if written else 'unchanged'} {template_id} v{version}")
 
 

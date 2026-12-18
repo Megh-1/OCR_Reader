@@ -104,3 +104,41 @@ def test_name_boxes_shrank_toward_their_address_field_not_away_from_it():
     for field_id, was in old_bottom.items():
         now = _field(field_id).bbox[3]
         assert now < was, f"{field_id} bottom ({now}) did not shrink from the old value ({was})"
+
+
+# ------------------------------------------------------------------------------------------------ --only: what a pilot seeds
+
+PILOT = "air_waybill,air_waybill_routing,air_waybill_bkk"
+
+
+def test_only_seeds_the_named_templates_and_leaves_out_the_id_card():
+    import pytest
+
+    from scripts.seed_templates import select
+
+    assert [t.template_id for t in select(PILOT)] == ["air_waybill", "air_waybill_routing", "air_waybill_bkk"]
+    assert "bits_goa_id_card" in [t.template_id for t in select(None)]  # no option: everything, as before
+    assert [t.template_id for t in select(" air_waybill , ")] == ["air_waybill"]
+    for bad in ("air_waybil", "air_waybill,nope", ","):
+        with pytest.raises(SystemExit, match="unknown or no template"):
+            select(bad)
+
+
+def test_the_pilot_seed_writes_no_id_card(monkeypatch, capsys):
+    import sys
+
+    from sqlalchemy import select as sql_select
+
+    from app.db import SessionLocal
+    from app.models.template import TemplateRecord
+    from scripts import seed_templates
+
+    with SessionLocal() as session:
+        before = set(session.scalars(sql_select(TemplateRecord.doc_type)))
+    monkeypatch.setattr(sys, "argv", ["seed_templates.py", "--only", PILOT])
+    seed_templates.main()
+    with SessionLocal() as session:
+        after = set(session.scalars(sql_select(TemplateRecord.doc_type)))
+    assert {"air_waybill", "air_waybill_routing", "air_waybill_bkk"} <= after
+    assert ("bits_goa_id_card" in after) == ("bits_goa_id_card" in before)  # never added by the pilot seed
+    assert "bits_goa_id_card" not in capsys.readouterr().out

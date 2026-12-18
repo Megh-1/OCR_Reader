@@ -9,7 +9,7 @@ from app import config
 from app.models.text_layer import TextLayer, TextWord
 from app.modules import field_extraction, locate
 from app.modules.field_extraction import extract_fields, extract_fields_from_text_layer
-from app.schemas.template import TemplateField
+from app.schemas.template import TemplateField, TemplateHints
 
 CW, H = 0.0075, 0.010
 
@@ -27,7 +27,7 @@ def _field(fid, bbox, **extra):
 
 
 def _template(monkeypatch, fields):
-    template = type("T", (), {"fields": fields, "template_id": "t", "version": 1})()
+    template = type("T", (), {"fields": fields, "template_id": "t", "version": 1, "hints": TemplateHints()})()
     monkeypatch.setattr(field_extraction, "get_template_version", lambda *a: template)
 
 

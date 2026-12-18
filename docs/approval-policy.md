@@ -13,7 +13,8 @@ One policy, `app/modules/eligibility.py`, is applied to both extraction paths. A
 
 ## Risk levels
 
-Every field has a risk level (`eligibility.risk_level`):
+Every field has a risk level, a setting on the template field (`risk`, read by `eligibility.risk_level`; see
+[document-types.md](document-types.md)). For the air waybill:
 
 * **Critical**: AWB number, airports and routing codes, weights, pieces, every charge, declared values, currency, charges code. Always need
   a validator.
@@ -39,13 +40,14 @@ Anything else is `spot_check`, or `review` when a rule fails or the readers disa
 
 * The words come from the PDF's text layer, or from one Tesseract pass over the upright, processed page. The same words are stored for the
   Review screen, so coordinates match the image a reviewer sees.
-* Headings are found by their printed captions (standard IATA wording plus common variants, `LABEL_ALIASES`).
+* Headings are found by their printed captions: each template field's `aliases` (for the air waybill the standard IATA wording plus common
+  variants, from its document type), or its label when it has none.
 * Each word is given to at most one heading: the one above it in the same column, or the one to its left on the same line. Two claims means
   neither gets it. Captions at the foot of the form own the words above them.
 * When a template matched, the value must also lie inside that field's template box.
 * A heading missing from those words is looked for again: when the value is on the page, the area around it is read by Tesseract at three
   times the resolution. Only heading words are taken from that read; value words are never added or changed.
-* The AWB number, which many forms print with no heading, counts as associated only when it passes mod-7 and is printed alone (an airport
+* The AWB number (a check of the air waybill document type only), which many forms print with no heading, counts as associated only when it passes mod-7 and is printed alone (an airport
   code aside) on a line at the top left and on a line at the top right, with no heading claiming it.
 * The decision, failure reason, heading box and value boxes are stored on the field (`association`).
 

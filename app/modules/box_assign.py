@@ -3,7 +3,7 @@ The template scan: which of the page's words belong to which field of a matched 
 value that spills out of its box from the page words around it.
 
 Input: the field boxes already moved onto this page (alignment, and a text layer's registration shift), the page word layer
-(app/modules/page_layer.py) and the template's printed captions (field labels and field_grounding.LABEL_ALIASES, found on the page by
+(app/modules/page_layer.py) and the template's printed captions (field labels and their aliases, found on the page by
 field_grounding.PageLayout). Per field:
 
 1. Seed: the words whose centre lies inside the box, or whose area overlaps it by at least TEXT_LAYER_MIN_WORD_OVERLAP (today's rule).
@@ -85,19 +85,19 @@ def plausible_cell(cell: Optional[Box], box: Box) -> Optional[Box]:
     return cell
 
 
-def caption_groups(layer: PageLayer, fields: Sequence) -> list[frozenset[int]]:
+def caption_groups(layer: PageLayer, fields: Sequence, document_type=None) -> list[frozenset[int]]:
     """The printed captions found on the page (a field label, an alias, or another known heading), each as the set of its words' indexes."""
     words = [(w.text, w.box) for w in layer.words]
     if not words:
         return []
-    found = PageLayout(words, fields)
+    found = PageLayout(words, fields, document_type)
     # PageLayout drops blank words; the layer never holds any, so its indexes are the layer's
     return [label.words for label in found.labels] if len(found.words) == len(words) else []
 
 
-def caption_words(layer: PageLayer, fields: Sequence) -> frozenset[int]:
+def caption_words(layer: PageLayer, fields: Sequence, document_type=None) -> frozenset[int]:
     """Indexes of the layer's words that make up a printed caption."""
-    return frozenset(i for group in caption_groups(layer, fields) for i in group)
+    return frozenset(i for group in caption_groups(layer, fields, document_type) for i in group)
 
 
 class _Grower:
@@ -178,11 +178,12 @@ class _Grower:
         return got
 
 
-def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]] = None) -> dict[str, Assignment]:
-    """Field id -> Assignment for every field with a box (derived fields, which read another field's text, are skipped)."""
+def assign(layer: PageLayer, fields: Sequence, captions: Optional[frozenset[int]] = None, document_type=None) -> dict[str, Assignment]:
+    """Field id -> Assignment for every field with a box (derived fields, which read another field's text, are skipped). `document_type`
+    (app/schemas/document_types.py) gives the captions known for its layout; the default document type when None."""
     words = layer.words
     fields = [f for f in fields if f.from_field is None]
-    groups = caption_groups(layer, fields)
+    groups = caption_groups(layer, fields, document_type)
     captions = frozenset(i for g in groups for i in g) if captions is None else captions
     boxes = {f.id: tuple(f.bbox) for f in fields}
 
@@ -355,7 +356,8 @@ class TemplateScan:
                           confidences=[words[i].conf for i in idx])
 
 
-def scan(layer: PageLayer, fields: Sequence, *, anchors_passed: bool, aligned: bool, registered: frozenset[str] = frozenset()) -> TemplateScan:
-    captions = caption_words(layer, [f for f in fields if f.from_field is None])
-    return TemplateScan(layer=layer, assignments=assign(layer, fields, captions), captions=captions, anchors_passed=anchors_passed,
+def scan(layer: PageLayer, fields: Sequence, *, anchors_passed: bool, aligned: bool, registered: frozenset[str] = frozenset(),
+         document_type=None) -> TemplateScan:
+    captions = caption_words(layer, [f for f in fields if f.from_field is None], document_type)
+    return TemplateScan(layer=layer, assignments=assign(layer, fields, captions, document_type), captions=captions, anchors_passed=anchors_passed,
                         aligned=aligned, registered=registered)

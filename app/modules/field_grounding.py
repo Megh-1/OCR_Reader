@@ -26,75 +26,21 @@ from typing import Callable, Iterable, Mapping, Optional, Sequence
 from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein
 
+from app.schemas import document_types
+from app.schemas.document_types import CaptionLayout, DocumentType
+
 Box = tuple[float, float, float, float]
 Word = tuple[str, Box]
 
-# Printed headings per field: the standard IATA air waybill captions and the variants airlines commonly print. A template's own field label
-# is added for every field, so other document types work from their schema.
-LABEL_ALIASES: dict[str, tuple[str, ...]] = {
-    "awb_number": ("air waybill number", "air waybill no", "awb number", "awb no", "master air waybill no"),
-    "carrier": ("issued by",),
-    "shipper_name": ("shipper's name and address", "shipper name and address", "shipper's name", "consignor's name and address", "consignor"),
-    "shipper_address": ("shipper's name and address", "shipper name and address", "shipper's address", "consignor's name and address", "consignor"),
-    "consignee_name": ("consignee's name and address", "consignee name and address", "consignee's name"),
-    "consignee_address": ("consignee's name and address", "consignee name and address", "consignee's address"),
-    "agent_name": ("issuing carrier's agent name and city", "issuing carrier's agent", "issuing agent"),
-    "agent_iata_code": ("agent's iata code", "agent iata code", "iata code"),
-    "airport_of_departure": ("airport of departure (addr. of first carrier) and requested routing", "airport of departure"),
-    "airport_of_destination": ("airport of destination",),
-    "destination_code": ("destination code",),
-    "first_carrier_code": ("by first carrier", "first carrier"),
-    "flight_date": ("flight/date", "requested flight/date", "flight and date"),
-    "currency": ("currency",),
-    "charges_code": ("chgs code", "charges code", "chgs"),
-    "declared_value_carriage": ("declared value for carriage",),
-    "declared_value_customs": ("declared value for customs",),
-    "accounting_information": ("accounting information",),
-    "pieces_rcp": ("no. of pieces rcp", "no. of pieces", "number of pieces", "pieces rcp"),
-    "gross_weight": ("gross weight", "actual gross weight"),
-    "rate_class": ("rate class",),
-    "chargeable_weight": ("chargeable weight", "chargeable wt"),
-    "rate_charge": ("rate / charge", "rate charge"),
-    "total_charge": (),  # "Total" alone is printed in many places: see ANCHORED
-    "nature_of_goods": ("nature and quantity of goods (incl. dimensions or volume)", "nature and quantity of goods", "description of goods"),
-    "hs_code": ("nature and quantity of goods", "hs code", "hs-code", "hsn code", "h.s. code"),
-    "invoice_reference": ("nature and quantity of goods", "invoice no", "inv no", "invoice number"),
-    "prepaid_weight_charge": ("weight charge",),
-    "total_other_charges_agent": ("total other charges due agent",),
-    "total_other_charges_carrier": ("total other charges due carrier",),
-    "total_prepaid": ("total prepaid",),
-    "executed_date": ("executed on (date)", "executed on"),
-    "executed_place": ("at (place)",),
-}
-# Captions the IATA layout prints over two lines with the second one set to the right ("Rate" above "/ Charge"). For these only, the
-# next line's word may start further right than the usual next-line rule allows, as long as it is directly below - no more than one
-# line height under the line above - and inside that word's column: between the nearest words to its left and right on that line (or
-# TWO_LINE_REACH past its right edge when there is none).
-TWO_LINE_CAPTIONS = frozenset({"rate / charge"})
+# Printed headings per field are the template field's `aliases` (its own label when it has none), filled in from its document type
+# (app/schemas/document_types.py, where the IATA air waybill captions live). The caption layout - two-line captions, short anchored
+# headings, other captions that end a neighbour's cell, footer captions, wide cells - is the document type's CaptionLayout; the IATA one
+# applies only to a document type that names the "iata_captions" check.
+# A caption the layout prints over two lines with the second one set to the right ("Rate" above "/ Charge"): the next line's word may start
+# further right than the usual next-line rule allows, as long as it is directly below - no more than one line height under the line
+# above - and inside that word's column: between the nearest words to its left and right on that line (or TWO_LINE_REACH past its right
+# edge when there is none).
 TWO_LINE_REACH = 0.06
-# Headings too short to mean anything alone: they count only on the same row as another heading, on the given side of it.
-ANCHORED: dict[str, tuple[str, str, str]] = {
-    "destination_code": ("to", "by first carrier", "left"),
-    "total_charge": ("total", "rate / charge", "right"),
-}
-# Headings of cells that are not extracted. They matter because they end a neighbour's cell.
-OTHER_LABELS: tuple[str, ...] = (
-    "shipper's account number", "consignee's account number", "account number", "account no", "reference number", "optional shipping information",
-    "handling information", "amount of insurance", "insurance", "sci", "commodity item no", "kg lb", "signature of shipper or his agent",
-    "signature of issuing carrier or its agent", "total collect", "total collect charges", "valuation charge", "tax", "other charges",
-    "charges at destination", "total charges", "currency conversion rates", "cc charges in dest. currency", "for carrier's use only",
-    "not negotiable", "air waybill", "by first carrier", "rate / charge", "collect",
-)
-# Captions printed UNDER what they name, along the foot of an air waybill: their cell is above them.
-FOOTER_CAPTIONS = frozenset({
-    "executed on (date)", "executed on", "at (place)", "signature of shipper or his agent", "signature of issuing carrier or its agent",
-})
-# Cells that hold several lines of running text: their column and depth are larger.
-WIDE_FIELDS = frozenset({
-    "shipper_name", "shipper_address", "consignee_name", "consignee_address", "agent_name", "accounting_information", "nature_of_goods",
-    "hs_code", "invoice_reference", "airport_of_departure",
-})
-
 _STOPWORDS = frozenset({"of", "and", "the", "for", "or", "no", "on"})  # a heading may lose one of these to OCR
 # One heading word against one OCR word: an OCR misread of a caption is allowed this many edits (insert, delete or change one
 # character) by the heading word's length. Three letters or fewer must match exactly. Captions only: values are never matched this way.
@@ -112,7 +58,8 @@ TEMPLATE_BOX_SLACK = 0.02
 REREAD_MARGINS = (0.15, 0.10, 0.15, 0.04)
 REREAD_PLACES, REREAD_MAX_AREAS = 3, 24
 REREAD_OVERLAP = 0.5  # an old word this much covered by a heading word found on the re-read is that word misread, and is replaced
-# The air waybill number has no printed heading on many forms: it is printed at the top, once on the left and once on the right.
+# The air waybill number has no printed heading on many forms: it is printed at the top, once on the left and once on the right
+# (the "awb_number_at_top" check of a document type).
 AWB_TOP_BAND = 0.08
 _AWB = re.compile(r"^(\d{3})-?\s?(\d{8})$")
 _AIRPORT = re.compile(r"^[A-Z]{3}$")
@@ -144,14 +91,11 @@ class _Label:
     fields: frozenset[str]
     lines: list[list[float]]  # one box per printed line of the heading
     words: frozenset[int]
+    wide: bool = False  # it heads a cell of several lines of running text: its column and depth are larger
 
     @property
     def box(self) -> Box:
         return (min(b[0] for b in self.lines), min(b[1] for b in self.lines), max(b[2] for b in self.lines), max(b[3] for b in self.lines))
-
-    @property
-    def wide(self) -> bool:
-        return bool(self.fields & WIDE_FIELDS)
 
 
 def _token(text: str) -> str:
@@ -188,8 +132,13 @@ def _on_line(a: Sequence[float], b: Sequence[float]) -> bool:
 class PageLayout:
     """The page's words with every heading found and each remaining word given to the heading whose cell it is in. Built once per page."""
 
-    def __init__(self, words: Iterable[Word], fields: Sequence = ()):
+    def __init__(self, words: Iterable[Word], fields: Sequence = (), document_type: Optional[DocumentType] = None):
+        """`fields` are the template's fields (their `aliases` are the headings looked for); `document_type` gives the caption layout and the
+        type's own checks, the default document type when None."""
         self._fields = list(fields)
+        self._type = document_type or document_types.get(None)
+        self._layout: CaptionLayout = self._type.layout if "iata_captions" in self._type.checks else CaptionLayout()
+        self._wide = self._layout.wide_fields | {f.id for f in self._fields if getattr(f, "multiline", False)}
         self.words: list[Word] = [(t, tuple(b)) for t, b in words if t.strip()]
         self._tokens = [_token(t) for t, _ in self.words]
         heights = [b[3] - b[1] for _, b in self.words]
@@ -209,7 +158,7 @@ class PageLayout:
         if "/" in phrase:
             splits.add(tuple(t for t in (_token(p) for p in re.split(r"\s+", re.sub(r"\s*/\s*", "/", phrase))) if t))
         for wanted in splits:
-            found.extend(self._matches_tokens(list(wanted), phrase in TWO_LINE_CAPTIONS))
+            found.extend(self._matches_tokens(list(wanted), phrase in self._layout.two_line_captions))
         return found
 
     def _matches_tokens(self, wanted: list[str], two_line: bool = False) -> list[tuple[float, list[int]]]:
@@ -265,12 +214,11 @@ class PageLayout:
     def _find_labels(self, fields: Sequence) -> list[_Label]:
         phrases: dict[str, set[str]] = {}
         for f in fields:
-            aliases = list(LABEL_ALIASES.get(f.id, ()))
-            if f.id not in ANCHORED and (f.id not in LABEL_ALIASES):
-                aliases.append(f.label)
+            own = getattr(f, "aliases", None)
+            aliases = list(own) if own is not None else ([] if f.id in self._layout.anchored else [f.label])
             for alias in aliases:
                 phrases.setdefault(alias.lower(), set()).add(f.id)
-        for other in OTHER_LABELS:
+        for other in self._layout.other_labels:
             phrases.setdefault(other, set())
 
         candidates = []
@@ -282,9 +230,9 @@ class PageLayout:
         for _n, _length, _score, phrase, ids, chosen in sorted(candidates, key=lambda c: (-c[0], -c[1], -c[2], c[3])):
             if not taken.intersection(chosen):
                 taken.update(chosen)
-                labels.append(_Label(phrase, ids, self._lines(chosen), frozenset(chosen)))
+                labels.append(_Label(phrase, ids, self._lines(chosen), frozenset(chosen), bool(ids & self._wide)))
 
-        for fid, (phrase, anchor_phrase, side) in ANCHORED.items():
+        for fid, (phrase, anchor_phrase, side) in self._layout.anchored.items():
             if fid not in {f.id for f in fields}:
                 continue
             anchors = [label for label in labels if label.phrase == anchor_phrase]
@@ -301,7 +249,7 @@ class PageLayout:
                 # "To" repeats along the routing row: the first one is the first leg's destination. "Total": the one next to its anchor.
                 pick = min(row, key=lambda c: self.words[c[0]][1][0])
                 taken.update(pick)
-                labels.append(_Label(phrase, frozenset({fid}), self._lines(pick), frozenset(pick)))
+                labels.append(_Label(phrase, frozenset({fid}), self._lines(pick), frozenset(pick), fid in self._wide))
         return labels
 
     def _lines(self, indexes: Sequence[int]) -> list[list[float]]:
@@ -333,9 +281,9 @@ class PageLayout:
         left: Optional[tuple[float, _Label]] = None
         for label, (lo, hi) in zip(self.labels, self._columns):
             lx0, ly0, _lx1, ly1 = label.box
-            if label.phrase in TWO_LINE_CAPTIONS:  # its cell starts under the first line; the second line is set lower and to the right
+            if label.phrase in self._layout.two_line_captions:  # its cell starts under the first line; the second line is set lower and to the right
                 ly1 = label.lines[0][3]
-            footer = label.phrase in FOOTER_CAPTIONS
+            footer = label.phrase in self._layout.footer_captions
             drop = ly0 - box[3] if footer else box[1] - ly1
             in_reach = _cy(box) < ly0 if footer else _cy(box) > ly1
             if in_reach and drop <= (DROP_WIDE if label.wide else DROP_NARROW) and lo <= _cx(box) <= hi:
@@ -434,7 +382,7 @@ class PageLayout:
             new.extend((t, tuple(b)) for t, b in read_area(area) if t.strip())
         if not new:
             return self
-        trial = PageLayout(self.words + new, self._fields)
+        trial = PageLayout(self.words + new, self._fields, self._type)
         heading_words = [trial.words[i] for i in sorted(trial._label_words) if i >= len(self.words)]
         if not heading_words:
             return self
@@ -449,7 +397,7 @@ class PageLayout:
             return False
 
         kept = [w for i, w in enumerate(self.words) if i in self._label_words or not covered(w[1])]
-        return PageLayout(kept + heading_words, self._fields)
+        return PageLayout(kept + heading_words, self._fields, self._type)
 
     def _awb_at_top(self, value: str) -> Optional[tuple[list[int], list[int]]]:
         """The air waybill number where the IATA form prints it without a heading: a line at the top left and a line at the top right, each
@@ -494,7 +442,7 @@ class PageLayout:
         if not self.words:
             return Association("failed", "no_page_words")
         own = [label for label in self.labels if field_id in label.fields]
-        if not own and field_id == "awb_number":
+        if not own and field_id == "awb_number" and "awb_number_at_top" in self._type.checks:
             at_top = self._awb_at_top(value)
             if at_top:
                 used = {"label": AWB_TOP_POSITION, "value_boxes": self._lines(at_top[0]) + self._lines(at_top[1])}

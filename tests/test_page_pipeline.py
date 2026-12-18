@@ -47,7 +47,7 @@ def _read(engine: str, values: dict[str, str], ok: bool = True) -> PageRead:
 
 
 def test_an_unmatched_page_is_read_by_the_page_engines_and_stored_with_evidence(page_mode, monkeypatch):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": GOOD_AWB})])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": GOOD_AWB})])
     page = pipeline.process_page(_page(), 0, None)
     assert page.confirmed and page.reader == "page" and page.result.template_matched is False and page.result.template_id == "air_waybill"
     f = page.result.fields["awb_number"]
@@ -58,7 +58,7 @@ def test_an_unmatched_page_is_read_by_the_page_engines_and_stored_with_evidence(
 
 
 def test_one_engine_down_the_others_still_read_the_page_but_nothing_is_auto(page_mode, monkeypatch):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {}, ok=False)])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {}, ok=False)])
     page = pipeline.process_page(_page(), 0, None)
     assert page.confirmed and page.reader == "page"
     assert all(f.approval_tier != "auto" for f in page.result.fields.values())
@@ -66,14 +66,14 @@ def test_one_engine_down_the_others_still_read_the_page_but_nothing_is_auto(page
 
 
 def test_disagreement_is_a_field_review(page_mode, monkeypatch):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": "176-05077439"})])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": "176-05077439"})])
     page = pipeline.process_page(_page(), 0, None)
     assert page.result.fields["awb_number"].approval_tier == "review" and page.result.fields["awb_number"].needs_review
     assert page.field_review_queue_ids and page.result.overall_status == "needs_review"
 
 
 def test_every_engine_down_on_an_unmatched_page_is_refused_as_before(page_mode, monkeypatch):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {}, ok=False), _read("page_b", {}, ok=False)])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {}, ok=False), _read("page_b", {}, ok=False)])
     page = pipeline.process_page(_page(), 0, None)
     assert not page.confirmed and page.reason == "no_match"
 
@@ -87,14 +87,14 @@ def test_page_mode_is_off_without_engines(monkeypatch):
 
 
 def test_the_export_reports_template_id_null_for_an_unmatched_page(page_mode, monkeypatch, client):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": GOOD_AWB})])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {"awb_number": GOOD_AWB})])
     page = pipeline.process_page(_page(), 0, None)
     body = client.get(f"/results/{page.extraction_result_id}").json()
     assert body["template_matched"] is False
 
 
 def test_an_engine_that_did_not_answer_is_named_on_the_page_and_in_the_batch_summary(page_mode, monkeypatch):
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {}, ok=False)])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {}, ok=False)])
     page = pipeline.process_page(_page(), 0, None)
     assert page.engines_down == ["page_b"]
     from app.modules.page_pipeline import PageFirstRead  # the field exists with an empty default for a page every engine read
@@ -128,7 +128,7 @@ def real_words(monkeypatch):
 def test_a_turned_page_is_associated_in_the_upright_pages_coordinates(real_words, monkeypatch, turn):
     """Both fake engines read the same values, one pair of them exchanged: only the value under its own heading is approved."""
     values = {"gross_weight": "250.0", "chargeable_weight": "300.0", "total_charge": "812.00"}  # the total is the prepaid total
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", values), _read("page_b", values)])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", values), _read("page_b", values)])
     buf = io.BytesIO()
     _form_page().rotate(turn, expand=True, fillcolor="white").save(buf, "PNG")
 
@@ -146,7 +146,7 @@ def test_a_gross_weight_read_from_the_chargeable_weight_box_is_not_approved(real
     """Both fake engines copy the chargeable weight into the gross weight. The value is on the page and they agree; Tesseract's words show it
     under the wrong heading, so it is held, while the chargeable weight itself is approved."""
     values = {"gross_weight": VALUES["chargeable_weight"][0], "chargeable_weight": VALUES["chargeable_weight"][0]}
-    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t: [_read("page_a", values), _read("page_b", values)])
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", values), _read("page_b", values)])
     buf = io.BytesIO()
     _form_page().rotate(turn, expand=True, fillcolor="white").save(buf, "PNG")
 

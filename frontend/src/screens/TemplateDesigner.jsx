@@ -189,12 +189,15 @@ export default function TemplateDesigner() {
     for (const b of boxes) {
       const rect = rectsRef.current.get(b.id);
       if (b.type !== 'field' || !rect || b.fromField) continue;
-      fieldsToTest.push({ id: b.fieldId, label: b.label, bbox: rectToRelativeBBox(rect, image), multiline: Boolean(b.multiline) });
+      fieldsToTest.push({
+        id: b.fieldId, label: b.label, bbox: rectToRelativeBBox(rect, image), multiline: Boolean(b.multiline),
+        ...(b.aliases !== undefined ? { aliases: b.aliases } : {}),
+      });
     }
     setPreview({ status: 'running' });
     try {
       const blob = await (await fetch(imageUrl, { credentials: 'same-origin' })).blob();
-      const out = await testTemplateAssign(blob, fieldsToTest);
+      const out = await testTemplateAssign(blob, fieldsToTest, hintsRef.current?.base_schema);
       const add = (bbox, style) => {
         const r = new Rect({ ...relativeBBoxToRect(bbox, image), originX: 'left', originY: 'top', selectable: false, evented: false, ...style });
         canvas.add(r);
@@ -263,6 +266,11 @@ export default function TemplateDesigner() {
           extractPattern: f.extract_pattern ?? null,
           squashSpaces: Boolean(f.squash_spaces),
           optional: Boolean(f.optional),
+          // Document-type settings (headings looked for, risk, free text, the page reader's wording): kept as loaded.
+          aliases: f.aliases ?? null,
+          risk: f.risk ?? 'standard',
+          freeText: Boolean(f.free_text),
+          reader: f.reader ?? null,
         });
       }
       canvas.requestRenderAll();
@@ -543,6 +551,11 @@ export default function TemplateDesigner() {
           extract_pattern: b.extractPattern ?? null,
           squash_spaces: Boolean(b.squashSpaces),
           optional: Boolean(b.optional),
+          // Left out for a new box, so the server fills them in from the template's document type.
+          ...(b.aliases !== undefined ? { aliases: b.aliases } : {}),
+          ...(b.risk !== undefined ? { risk: b.risk } : {}),
+          ...(b.freeText !== undefined ? { free_text: Boolean(b.freeText) } : {}),
+          ...(b.reader !== undefined ? { reader: b.reader } : {}),
         });
     }
     setSave({ status: 'saving' });
@@ -996,6 +1009,31 @@ function FieldRow({ box, selected, onSelect, onChange, onDelete }) {
             <input type="checkbox" className="size-4 accent-primary" checked={Boolean(box.multiline)} onChange={(e) => onChange({ multiline: e.target.checked })} />
             The value can run over several lines (an address, a description)
           </label>
+          <Label>
+            Risk
+            <NativeSelect value={box.risk ?? ''} onChange={(e) => onChange({ risk: e.target.value || undefined })}>
+              <option value="">From document type</option>
+              <option value="critical">Critical</option>
+              <option value="standard">Standard</option>
+              <option value="free_text">Free text (name, address)</option>
+            </NativeSelect>
+          </Label>
+          <label className="flex cursor-pointer items-center gap-2 self-end text-xs text-foreground">
+            <input type="checkbox" className="size-4 accent-primary" checked={Boolean(box.freeText)} onChange={(e) => onChange({ freeText: e.target.checked })} />
+            A format rule cannot judge it
+          </label>
+          <Label className="col-span-2">
+            Printed headings for this field (one per line)
+            <textarea
+              className="min-h-16 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+              value={(box.aliases ?? []).join('\n')}
+              placeholder={box.aliases === undefined ? 'From the document type, else the label' : 'None: found next to its anchor only'}
+              onChange={(e) => {
+                const lines = e.target.value.split('\n').map((l) => l.trim()).filter(Boolean);
+                onChange({ aliases: lines.length ? lines : undefined });
+              }}
+            />
+          </Label>
           <Button variant="ghost" size="sm" className="col-span-2 justify-self-start text-danger hover:text-danger-hover" onClick={onDelete}>
             <Trash2 /> Delete box <Kbd>Del</Kbd>
           </Button>

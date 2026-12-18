@@ -513,7 +513,9 @@ READER_PAGE_ENGINES: list[str] = [n.strip() for n in os.environ.get("READER_PAGE
 READER_CROP_ENGINE: str = os.environ.get("READER_CROP_ENGINE", "template_path")
 READER_PAGE_NORMALISE: bool = os.environ.get("READER_PAGE_NORMALISE", "1") != "0"
 READER_PAGE_SHARPER: bool = os.environ.get("READER_PAGE_SHARPER", "1") != "0"
-READER_PAGE_HALVES: bool = os.environ.get("READER_PAGE_HALVES", "1") != "0"
+# HALVES (a second read of the top and bottom half of the page) is OFF by default: on DEV (docs/halves-benchmark.md, 8 documents, 2 repeats)
+# it gave 227 vs 225 fields right and 75 vs 73 auto, 0 wrong at auto either way, for 2.1x the GPU time per page.
+READER_PAGE_HALVES: bool = os.environ.get("READER_PAGE_HALVES", "0") != "0"
 READER_PAGE_LAYER: bool = os.environ.get("READER_PAGE_LAYER", "1") != "0"
 
 # Which image the page engines are shown (app/modules/page_prep.py). "raw" = the page as ingested (after the orientation fix below, which every path

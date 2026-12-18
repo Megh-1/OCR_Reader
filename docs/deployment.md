@@ -8,6 +8,13 @@ The stack is `deploy/docker-compose.prod.yml`, run from the repository root:
     docker compose -f deploy/docker-compose.prod.yml --env-file deploy/pilot.env <command>
 
 Below, `dc` stands for that prefix (`alias dc='docker compose -f deploy/docker-compose.prod.yml --env-file deploy/pilot.env'`).
+In PowerShell, define it as a function instead (an alias cannot carry arguments):
+
+    function dc { docker compose -f deploy/docker-compose.prod.yml --env-file deploy/pilot.env @args }
+
+**Windows hosts.** The pilot host is Linux. On Windows (Docker Desktop) the same steps work, with the PowerShell forms given
+below, and are fit for a rehearsal, not for the pilot: the stack runs only while Docker Desktop does, and Docker Desktop runs only
+while a user is signed in. Set Docker Desktop to start at sign-in. When it restarts, every service comes back by itself.
 
 | Service | What it is | Reachable from |
 |---|---|---|
@@ -57,7 +64,7 @@ Set in `deploy/pilot.env` (copy `deploy/pilot.env.example`; the real file is git
 |---|---|---|---|
 | `SITE_ADDRESS` | yes | | the name users and clients use, e.g. `awb.cargo.example.com` |
 | `TLS_MODE` | | `acme` | `acme`: a Let's Encrypt certificate (public DNS for `SITE_ADDRESS`, port 80 reachable from the internet). `internal`: Caddy's own CA, for an internal name or address |
-| `POSTGRES_PASSWORD` | yes | | the database password; long and random (`openssl rand -base64 32`) |
+| `POSTGRES_PASSWORD` | yes | | the database password; long and random (`openssl rand -base64 32`; in PowerShell `$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`). `/`, `+` and `=` in it are fine |
 | `OLLAMA_URL` | yes | | the model server's OpenAI-compatible base URL, e.g. `http://gpu-host.internal:11434/v1` |
 | `OLLAMA_TOKEN` | | empty | a bearer token, if a proxy in front of Ollama asks for one |
 | `READER_MODE` | | `page_first` | `page_first` reads every page with the page engines; `template` uses only the template path |
@@ -86,20 +93,34 @@ An engine that fails in the middle of a page has the same effect: when either pa
 
     dc exec app python scripts/check_inference.py      # exit 0: up, 1: no engine answers, 2: page mode off
 
+### A rehearsal without a GPU
+
+Any server that answers the OpenAI API at `OLLAMA_URL` will do: `GET /models` and `POST /chat/completions` returning the field
+JSON. Running it as a container on the stack's network (`--network awb-pilot_default`, after the first `dc up`) lets
+`OLLAMA_URL` name it, e.g. `http://fake-inference:11434/v1`. To see the outage handling without waiting 40 minutes, set
+`BATCH_RETRY_INTERVALS=15,30,45` for the rehearsal, then put the default back.
+
 ## First-time setup
 
 On the app host, with Docker and the compose plugin installed and this repository checked out at the release to deploy:
 
-1. **Settings.** `cp deploy/pilot.env.example deploy/pilot.env`, fill it in, `chmod 600 deploy/pilot.env`. For `TLS_MODE=acme`, point the DNS name at the host and open ports 80 and 443. For `internal`, open 443 (and 80 for the redirect).
+1. **Settings.** `cp deploy/pilot.env.example deploy/pilot.env`, fill it in, `chmod 600 deploy/pilot.env` (Windows:
+   `icacls deploy\pilot.env /inheritance:r /grant:r "$($env:USERNAME):F"`). `deploy/pilot.env` is the only settings file
+   the pilot reads; the `.env.example` at the repository root is for development. For `TLS_MODE=acme`, point the DNS name at
+   the host and open ports 80 and 443. For `internal`, open 443 (and 80 for the redirect).
 2. **Start.** `dc up -d --build --wait`. The first build takes several minutes. `app` runs the database migrations (`alembic upgrade head`) before it answers, and the workers wait for it.
-3. **Templates.** `dc exec app python scripts/seed_templates.py` writes the checked-in AWB templates. It writes a new version only for a template whose checked-in definition differs from its latest stored one, so running it again is harmless; an archived template stays archived.
-4. **First admin.** `dc exec app python scripts/manage_access.py create-user <name> --role admin` asks for the password (it is not echoed). Further staff accounts are made the same way, with `--role operator` or `--role reviewer`.
+3. **Templates.** `dc exec app python scripts/seed_templates.py` writes the checked-in templates: the AWB ones and
+   `bits_goa_id_card`, an ID card template the tests use, which only matches that card and does no harm. It writes a new version only for a template whose checked-in definition differs from its latest stored one, so running it again is harmless; an archived template stays archived.
+4. **First admin.** `dc exec app python scripts/manage_access.py create-user <name> --role admin` asks for the password
+   twice (it is not echoed). Run it in a terminal: without one (`dc exec -T`), the password is read from standard input instead. Further staff accounts are made the same way, with `--role operator` or `--role reviewer`.
 5. **API key for the client system.** Run `dc exec app python scripts/manage_access.py create-key <client> --days 90`. The key is printed once: hand it over through the client's secret store, never by email or chat. The default scopes are `upload,documents:read,export`; revoke with `revoke-key <id>`, and list everything with `list`.
 6. **Check.**
    - `dc ps`: every service is healthy.
    - `dc exec app python scripts/check_inference.py`: the engines are up.
    - `https://SITE_ADDRESS/` shows the sign-in page.
-   - `curl https://SITE_ADDRESS/api/v1/awbs/x` without a key answers 401.
+   - `curl https://SITE_ADDRESS/api/v1/awbs/x` without a key answers 401. With `TLS_MODE=internal`, until the root is
+     installed (next section), add `--cacert pilot-root.crt`; curl on Windows also needs `--ssl-no-revoke`, because the
+     internal CA publishes no revocation list.
 7. **Backups.** Schedule them (next section) before the first real document arrives.
 
 ### HTTPS without a public name
@@ -109,7 +130,9 @@ client system must trust that root once. Export it with:
 
     dc cp proxy:/data/caddy/pki/authorities/local/root.crt ./pilot-root.crt
 
-Then install it in each client's trust store. Back up `caddy_data` (the backup script does), or the clients must trust a new root after a rebuild.
+Then install it in each client's trust store (Windows: `certutil -addstore -f Root pilot-root.crt` as administrator, or
+double-click it and choose the Trusted Root store). A browser shows a certificate error until then. Back up `caddy_data`
+(the backup script does), or the clients must trust a new root after a rebuild.
 
 ## Backup
 
@@ -119,7 +142,8 @@ Then install it in each client's trust store. Back up `caddy_data` (the backup s
 The two scripts write the same files and `MANIFEST`, so either restore script reads either backup. Both take the compose
 and env files from `COMPOSE_FILE` and `ENV_FILE` when set (defaults as above).
 
-This runs against the live stack and writes `DIR/awb-pilot-<UTC time>/` (default `backups/`):
+This runs against the live stack and writes `DIR/awb-pilot-<UTC time>/` (default `backups/` in the checkout, git-ignored;
+give `--out` / `-Out` a directory on other storage):
 
 - `idp_pipeline.dump`, from `pg_dump -Fc`, checked with `pg_restore --list`;
 - `caddy_data.tar.gz`;
@@ -141,6 +165,12 @@ On Windows, a Task Scheduler task does the same: program `powershell.exe`, argum
 
     scripts/restore.sh backups/awb-pilot-<time> [--with-certificates] [--with-profiles] [--yes]
     powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 backups\awb-pilot-<time> [-WithCertificates] [-WithProfiles] [-Yes]
+
+The stack must be running: on a new or wiped host, run `dc up -d --wait` first (first-time setup, steps 1 and 2: the same
+`deploy/pilot.env`, so the same `POSTGRES_PASSWORD`). That start makes an empty database and a new internal root;
+`--with-certificates` / `-WithCertificates` puts the old root back, so clients keep trusting it. Without a running stack the
+script stops at "loading the database" with `no container found for service "postgres"`; it has stopped the API, workers and
+UI by then, but changed no data.
 
 The script runs these steps in order:
 
@@ -164,6 +194,13 @@ Afterwards the first AWB was back with the same state, and the second was gone (
 
 The same test was repeated on 2026-12-16 with `backup.ps1` and `restore.ps1` (Windows PowerShell 5.1, Docker Desktop), with the same result: the post-backup AWB 404, the revoked key and disabled admin back, the profile file back, all services healthy. `restore.ps1` also restored a backup made earlier by `backup.sh`, and `sha256sum --check` accepted the `MANIFEST` written by `backup.ps1`, so backups move between the two. Repeat the test on the pilot host before go-live, and then every quarter.
 
+**Dry run** on 2026-12-18, following this page from an empty Docker Desktop on Windows 11 (internal TLS, `SITE_ADDRESS=localhost`,
+a fake model server, synthetic AWBs only): setup, sign-in over HTTPS, upload, review with one correction, export, and the client API
+(submit, poll, `?final=true` refused until reviewed, then 200) all worked. With the model server stopped mid-batch, the AWBs being
+read went to review at once and the queued ones retried 4 times; all four ended `needs_review` with every field unverified, none
+auto. After `backup.ps1`, `dc down -v`, `dc up -d --wait` and `restore.ps1 -WithCertificates -WithProfiles`, every table count was
+back, the old API key and admin password worked, the old root still validated, and the reviewed AWB's final result was identical.
+
 ## Upgrade
 
 1. Read the release notes for new variables in `deploy/pilot.env.example`, and for migrations.
@@ -184,7 +221,9 @@ Anything received since the upgrade must then be re-submitted.
 
 ## Day to day
 
-- **Logs:** `dc logs -f app worker`. Each container keeps 5 files of 20 MB.
+- **Logs:** `dc logs -f app worker`. Each container keeps 5 files of 20 MB. Expected on every page, and harmless: `vision
+  reader off: no reader engine is configured (set READER_ENGINES_FILE, or VLM_READER_URL)`. It is about the optional crop reader,
+  not the page engines; `check_inference.py` is what tells you the page engines are up.
 - **More throughput:** raise `WORKER_REPLICAS` and run `dc up -d`. The model server is usually the limit, not the workers.
 - **Retention:** `scripts/apply_retention.py`, once a retention period is approved ([deployment-security.md](deployment-security.md)).
 - **Stop:** `dc down` keeps the data. `dc down -v` **deletes every volume**, the database included. Never run it on the pilot.

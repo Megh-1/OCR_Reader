@@ -177,8 +177,10 @@ def test_a_real_difference_stays_a_difference(kind, a, b):
 
 def test_the_comparison_kind_follows_the_validator_type():
     assert validators.comparison_kind("date") == "date" and validators.comparison_kind("amount_or_nvd") == "amount"
-    assert validators.comparison_kind("iata_airport") == "airport" and validators.comparison_kind(None, numeric=True) == "amount"
+    assert validators.comparison_kind("iata_airport") == "airport" and validators.comparison_kind(None, "amount") == "amount"
     assert validators.comparison_kind(None) == "text" and validators.comparison_kind("hs_code") == "text"
+    assert validators.comparison_kind(None, "code") == "code" and validators.comparison_kind("date", "amount") == "date"  # the validator decides
+    assert validators.same_after_normalising("code", "EK 0999", "ek-0999") and not validators.same_after_normalising("code", "EK0999", "EK0998")
 
 
 def _two_readers(field_id: str, primary: str, second: str, words):

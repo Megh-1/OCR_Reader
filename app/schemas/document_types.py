@@ -6,7 +6,8 @@ Two kinds of setting come from here:
 
 * Per-field settings, stored on each TemplateField (app/schemas/template.py) and read from there at runtime: `aliases` (the printed
   headings field association looks for), `risk` ("critical" | "standard" | "free_text", app/modules/eligibility.py), `free_text` (a format
-  regex does not validate it) and `reader` (how the page reader's prompt names and describes it). A field saved without one of them gets it
+  regex does not validate it), `reader` (how the page reader's prompt names and describes it) and `compare_as` (how two readings of it
+  are compared: amount, date, code or text). A field saved without one of them gets it
   from its document type's table below when the type has one for that field id (templates stored before these settings existed load
   unchanged that way), else the plain default: aliases = its own label, risk "standard", not free text, no reader wording.
 * Per-type settings, looked up by the base schema's name: the page reader's instructions, and the checks that only make sense for that type,
@@ -22,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Mapping, Optional
 
 Risk = Literal["critical", "standard", "free_text"]
+CompareAs = Literal["amount", "date", "code", "text"]
 
 # Checks that belong to one document type, switched on by name in DocumentType.checks.
 #   awb_number_at_top   field association: the AWB number may be confirmed where the IATA form prints it without a heading (top left and top
@@ -47,6 +49,7 @@ class FieldSettings:
     risk: Risk = "standard"
     free_text: bool = False
     reader: Optional[FieldReader] = None
+    compare_as: CompareAs = "text"
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,8 @@ def _reader_rules(page: str) -> str:
 # character-class regex (letters and spaces) does not validate them, only a check digit or a passed cross-field check does.
 # Aliases: the standard IATA air waybill captions and the variants airlines commonly print. "Total" alone is printed in many places, so
 # total_charge has none and is found next to its anchor (CaptionLayout.anchored).
+# compare_as "amount": the goods row's pieces, weights, rate and total and the charges summary are compared as numbers (1,234.00 = 1234).
+# Every other field compares as text unless its validator type names a comparison (date, amount_or_nvd, iata_airport), as before.
 _AWB_FIELDS: dict[str, FieldSettings] = {
     'awb_number': FieldSettings(risk='critical', aliases=('air waybill number', 'air waybill no', 'awb number', 'awb no', 'master air waybill no'), reader=FieldReader('Air Waybill number', 'the 11-digit number printed at the top of the form (and again at the bottom): a 3-digit airline prefix, a hyphen, an 8-digit serial; written NNN-NNNNNNNN')),
     'carrier': FieldSettings(risk='standard', free_text=True, aliases=('issued by',), reader=FieldReader('Carrier', 'the name of the airline that issued the waybill (letters and spaces), as printed in the header')),
@@ -109,19 +114,19 @@ _AWB_FIELDS: dict[str, FieldSettings] = {
     'declared_value_carriage': FieldSettings(risk='critical', aliases=('declared value for carriage',), reader=FieldReader('Declared Value for Carriage', "the 'Declared Value for Carriage' cell: an amount, or the printed 'no value declared' abbreviation")),
     'declared_value_customs': FieldSettings(risk='critical', aliases=('declared value for customs',), reader=FieldReader('Declared Value for Customs', "the 'Declared Value for Customs' cell: an amount, or the printed 'no customs value' abbreviation")),
     'accounting_information': FieldSettings(risk='free_text', free_text=True, aliases=('accounting information',), reader=FieldReader('Accounting Information', "the free-text 'Accounting Information' box, lines joined by one space")),
-    'pieces_rcp': FieldSettings(risk='critical', aliases=('no. of pieces rcp', 'no. of pieces', 'number of pieces', 'pieces rcp'), reader=FieldReader('No. of Pieces RCP', 'the number of pieces in the first goods row: a whole number of 1 to 4 digits')),
-    'gross_weight': FieldSettings(risk='critical', aliases=('gross weight', 'actual gross weight'), reader=FieldReader('Gross Weight', 'the gross weight in the first goods row: digits with a decimal point')),
+    'pieces_rcp': FieldSettings(compare_as='amount', risk='critical', aliases=('no. of pieces rcp', 'no. of pieces', 'number of pieces', 'pieces rcp'), reader=FieldReader('No. of Pieces RCP', 'the number of pieces in the first goods row: a whole number of 1 to 4 digits')),
+    'gross_weight': FieldSettings(compare_as='amount', risk='critical', aliases=('gross weight', 'actual gross weight'), reader=FieldReader('Gross Weight', 'the gross weight in the first goods row: digits with a decimal point')),
     'rate_class': FieldSettings(risk='standard', aliases=('rate class',), reader=FieldReader('Rate Class', "the single capital letter in the 'Rate Class' column of the first goods row")),
-    'chargeable_weight': FieldSettings(risk='critical', aliases=('chargeable weight', 'chargeable wt'), reader=FieldReader('Chargeable Weight', 'the chargeable weight in the first goods row: digits with a decimal point')),
-    'rate_charge': FieldSettings(risk='critical', aliases=('rate / charge', 'rate charge'), reader=FieldReader('Rate / Charge', 'the rate per kilo (or minimum charge) in the first goods row: digits with a decimal point')),
-    'total_charge': FieldSettings(risk='critical', aliases=(), reader=FieldReader('Total', "the 'Total' of the first goods row: digits with a decimal point and optional thousands commas")),
+    'chargeable_weight': FieldSettings(compare_as='amount', risk='critical', aliases=('chargeable weight', 'chargeable wt'), reader=FieldReader('Chargeable Weight', 'the chargeable weight in the first goods row: digits with a decimal point')),
+    'rate_charge': FieldSettings(compare_as='amount', risk='critical', aliases=('rate / charge', 'rate charge'), reader=FieldReader('Rate / Charge', 'the rate per kilo (or minimum charge) in the first goods row: digits with a decimal point')),
+    'total_charge': FieldSettings(compare_as='amount', risk='critical', aliases=(), reader=FieldReader('Total', "the 'Total' of the first goods row: digits with a decimal point and optional thousands commas")),
     'nature_of_goods': FieldSettings(risk='free_text', free_text=True, aliases=('nature and quantity of goods (incl. dimensions or volume)', 'nature and quantity of goods', 'description of goods'), reader=FieldReader('Nature and Quantity of Goods', "the goods description in the 'Nature and Quantity of Goods (incl. Dimensions or Volume)' column, without a tariff code or invoice reference that is printed inside it; lines joined by one space")),
     'hs_code': FieldSettings(risk='standard', aliases=('nature and quantity of goods', 'hs code', 'hs-code', 'hsn code', 'h.s. code'), reader=FieldReader('HS Code', 'a harmonised-system tariff code written inside the goods description, usually after the words HS CODE; empty when none is written')),
     'invoice_reference': FieldSettings(risk='standard', aliases=('nature and quantity of goods', 'invoice no', 'inv no', 'invoice number'), reader=FieldReader('Invoice Reference', 'an invoice number written inside the goods description, usually after INV; empty when none is written')),
-    'prepaid_weight_charge': FieldSettings(risk='critical', aliases=('weight charge',), reader=FieldReader('Weight Charge Prepaid', "the 'Prepaid' column of the 'Weight Charge' line in the charges summary: digits with a decimal point")),
-    'total_other_charges_agent': FieldSettings(risk='critical', aliases=('total other charges due agent',), reader=FieldReader('Total Other Charges Due Agent', "the amount on the 'Total Other Charges Due Agent' line of the charges summary: digits with a decimal point")),
-    'total_other_charges_carrier': FieldSettings(risk='critical', aliases=('total other charges due carrier',), reader=FieldReader('Total Other Charges Due Carrier', "the amount on the 'Total Other Charges Due Carrier' line of the charges summary: digits with a decimal point")),
-    'total_prepaid': FieldSettings(risk='critical', aliases=('total prepaid',), reader=FieldReader('Total Prepaid', "the amount in the 'Total Prepaid' cell of the charges summary: digits with a decimal point")),
+    'prepaid_weight_charge': FieldSettings(compare_as='amount', risk='critical', aliases=('weight charge',), reader=FieldReader('Weight Charge Prepaid', "the 'Prepaid' column of the 'Weight Charge' line in the charges summary: digits with a decimal point")),
+    'total_other_charges_agent': FieldSettings(compare_as='amount', risk='critical', aliases=('total other charges due agent',), reader=FieldReader('Total Other Charges Due Agent', "the amount on the 'Total Other Charges Due Agent' line of the charges summary: digits with a decimal point")),
+    'total_other_charges_carrier': FieldSettings(compare_as='amount', risk='critical', aliases=('total other charges due carrier',), reader=FieldReader('Total Other Charges Due Carrier', "the amount on the 'Total Other Charges Due Carrier' line of the charges summary: digits with a decimal point")),
+    'total_prepaid': FieldSettings(compare_as='amount', risk='critical', aliases=('total prepaid',), reader=FieldReader('Total Prepaid', "the amount in the 'Total Prepaid' cell of the charges summary: digits with a decimal point")),
     'executed_date': FieldSettings(risk='standard', aliases=('executed on (date)', 'executed on'), reader=FieldReader('Executed on (date)', "the date in the 'Executed on (date)' cell at the bottom, as written")),
     'executed_place': FieldSettings(risk='standard', free_text=True, aliases=('at (place)',), reader=FieldReader('at (place)', "the place in the 'at (place)' cell at the bottom, as written")),
 }

@@ -7,7 +7,7 @@ from pydantic import Field as PydField
 from pydantic import field_validator, model_validator
 
 from app.schemas import document_types
-from app.schemas.document_types import Risk
+from app.schemas.document_types import CompareAs, Risk
 
 BBox = tuple[float, float, float, float]
 
@@ -100,10 +100,14 @@ class TemplateField(BaseModel):
     #           address or description: may be approved without a validator on the strongest evidence only), app/modules/eligibility.py
     # free_text a format regex does not validate this field: only a check digit, a validator type or a passed cross-field check does.
     # reader    how the page reader's prompt asks for it; None: the field is not in the prompt.
+    # compare_as  how two readings of it are compared (app/modules/validators.py): amount (1,250.00 = 1250), date (14 MAR 2025 =
+    #           14/03/2025), code (upper case, spaces and punctuation dropped) or text. A validator type that names a comparison (date,
+    #           amount_or_nvd, iata_airport) decides it instead.
     aliases: Optional[list[str]] = None
     risk: Risk = "standard"
     free_text: bool = False
     reader: Optional[TemplateFieldReader] = None
+    compare_as: CompareAs = "text"
     # Declared, deterministic selection from what was read - never a correction of it. The read
     # text is cut down to what a pattern or a flag names, and what is left is still exactly the
     # printed characters.
@@ -230,7 +234,7 @@ class TemplateHints(BaseModel):
     """
 
 
-_TYPE_SETTINGS = ("aliases", "risk", "free_text", "reader")
+_TYPE_SETTINGS = ("aliases", "risk", "free_text", "reader", "compare_as")
 
 
 def complete_fields(fields: list[TemplateField], base_schema: str) -> list[TemplateField]:

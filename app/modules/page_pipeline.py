@@ -117,7 +117,7 @@ def reader_fields(template: Optional[TemplateOut], base: Optional[TemplateOut] =
     template on the default base schema): such a page is never read here."""
     base = base if base is not None else base_template(template)
     doc_type = document_type_of(template if template is not None else base)
-    source = base.fields if base is not None else [_TypeField(fid, s.reader) for fid, s in doc_type.fields.items()]
+    source = base.fields if base is not None else [_TypeField(fid, s) for fid, s in doc_type.fields.items()]
     reader = page_reader.reader_fields(source, doc_type)
     schema = template if template is not None else base
     if not reader.ids or schema is None or not set(reader.ids) <= {f.id for f in schema.fields}:
@@ -126,8 +126,8 @@ def reader_fields(template: Optional[TemplateOut], base: Optional[TemplateOut] =
 
 
 class _TypeField:
-    def __init__(self, fid, reader):
-        self.id, self.reader = fid, reader
+    def __init__(self, fid, settings):
+        self.id, self.reader, self.compare_as = fid, settings.reader, settings.compare_as
 
 
 def reads_page_first(template: TemplateOut) -> bool:

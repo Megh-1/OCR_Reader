@@ -271,6 +271,7 @@ export default function TemplateDesigner() {
           risk: f.risk ?? 'standard',
           freeText: Boolean(f.free_text),
           reader: f.reader ?? null,
+          compareAs: f.compare_as ?? 'text',
         });
       }
       canvas.requestRenderAll();
@@ -556,6 +557,7 @@ export default function TemplateDesigner() {
           ...(b.risk !== undefined ? { risk: b.risk } : {}),
           ...(b.freeText !== undefined ? { free_text: Boolean(b.freeText) } : {}),
           ...(b.reader !== undefined ? { reader: b.reader } : {}),
+          ...(b.compareAs !== undefined ? { compare_as: b.compareAs } : {}),
         });
     }
     setSave({ status: 'saving' });
@@ -1016,6 +1018,16 @@ function FieldRow({ box, selected, onSelect, onChange, onDelete }) {
               <option value="critical">Critical</option>
               <option value="standard">Standard</option>
               <option value="free_text">Free text (name, address)</option>
+            </NativeSelect>
+          </Label>
+          <Label>
+            Two readings compared as
+            <NativeSelect value={box.compareAs ?? ''} onChange={(e) => onChange({ compareAs: e.target.value || undefined })}>
+              <option value="">From document type</option>
+              <option value="amount">Amount (1,250.00 = 1250)</option>
+              <option value="date">Date</option>
+              <option value="code">Code</option>
+              <option value="text">Text</option>
             </NativeSelect>
           </Label>
           <label className="flex cursor-pointer items-center gap-2 self-end text-xs text-foreground">

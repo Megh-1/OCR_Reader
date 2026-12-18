@@ -20,6 +20,8 @@ from app.modules import page_reader as pr
 from app.modules.field_grounding import AWB_TOP_POSITION, PageLayout
 from app.modules.grounding import PageText
 from app.modules.page_reader import PageRead, ReadField
+from app.modules.page_tiers import tier_fields
+from app.utils.compare import values_agree
 from app.modules.template_store import get_latest_template
 from app.modules.vlm_reader.engines import EngineSpec
 from app.schemas import document_types
@@ -52,7 +54,8 @@ INVOICE = TemplateIn(
          "risk": "standard", "free_text": True, "multiline": True, "aliases": ["bill to"],
          "reader": _reader("Bill To", "the buyer's address in the 'Bill To' box, lines joined by one space")},
         {"id": "total_amount", "label": "Total Amount", "bbox": [0.78, 0.81, 0.95, 0.83], "data_type": "string", "confidence_floor": 0.6,
-         "validation_regex": r"^\d+\.\d{2}$", "risk": "critical", "aliases": ["total due", "amount due"],
+         "validation_regex": r"^\d{1,3}(?:,\d{3})*\.\d{2}$|^\d+(?:\.\d{2})?$", "risk": "critical", "aliases": ["total due", "amount due"],
+         "compare_as": "amount",
          "reader": _reader("Total Due", "the amount in the 'Total Due' cell: digits with a decimal point")},
     ],
 )
@@ -198,7 +201,8 @@ def test_the_settings_survive_a_save_and_load(client):
     loaded = client.get("/templates/invoice_roundtrip").json()
     assert loaded["hints"]["base_schema"] == "test_invoice"
     for sent, got in zip(INVOICE.model_dump(mode="json")["fields"], loaded["fields"]):
-        assert {k: got[k] for k in ("aliases", "risk", "free_text", "reader")} == {k: sent[k] for k in ("aliases", "risk", "free_text", "reader")}
+        keys = ("aliases", "risk", "free_text", "reader", "compare_as")
+        assert {k: got[k] for k in keys} == {k: sent[k] for k in keys}
 
 
 def test_an_air_waybill_field_saved_without_settings_gets_its_document_types():
@@ -238,3 +242,30 @@ def test_the_air_waybill_page_reader_prompt_is_unchanged():
     stored = page_pipeline.reader_fields(get_latest_template("air_waybill"))
     assert stored == pr.AWB_READER  # built from the stored air_waybill template, it is the same read
     assert pr.AWB_READER.schema_name == "awb_fields" and pr.TOP_FIELDS[-1] == "accounting_information"
+
+
+# ------------------------------------------------------------------------------------------------ how two readings are compared
+
+def test_the_invoice_compares_its_amount_as_an_amount_and_its_text_as_text():
+    template = get_latest_template(INVOICE.template_id)
+    fields = {f.id: f for f in template.fields}
+    assert fields["total_amount"].compare_as == "amount" and fields["seller_name"].compare_as == "text"
+    words = invoice_words({"total_amount": "1,250.00", "seller_name": "UNIT 1,250 TRADING"})
+    primary = {fid: (v, v) for fid, v in {**VALUES, "total_amount": "1,250.00", "seller_name": "UNIT 1,250 TRADING"}.items()}
+    second = {**VALUES, "total_amount": "1250", "seller_name": "UNIT 1250 TRADING"}  # the same differences in format, in both fields
+    tiers = tier_fields(template, primary, "page_a", {"page_b": second}, PageText(layer="", ocr=page_string(words)),
+                        PageLayout(words, template.fields, document_types.get("test_invoice")))
+    assert tiers["total_amount"].agreed is True and tiers["total_amount"].tier == "auto", tiers["total_amount"].reasons
+    assert tiers["seller_name"].agreed is False and "readers_disagree" in tiers["seller_name"].reasons
+
+
+def test_compare_as_decides_the_comparison_and_the_scorer_keeps_the_air_waybill_table():
+    assert values_agree("total_amount", "1,250.00", "1250", "amount") and not values_agree("total_amount", "1,250.00", "1250", "text")
+    # Without a setting (the scorer), a field id compares as the default document type says: the air waybill's amounts as amounts.
+    assert values_agree("gross_weight", "1,250.00", "1250") and not values_agree("carrier", "1,250.00", "1250")
+    assert {f.id for f in AIR_WAYBILL.fields if f.compare_as == "amount"} == {
+        "pieces_rcp", "gross_weight", "chargeable_weight", "rate_charge", "total_charge", "prepaid_weight_charge",
+        "total_other_charges_agent", "total_other_charges_carrier", "total_prepaid"}
+    assert all(f.compare_as == "text" for f in AIR_WAYBILL.fields if f.compare_as != "amount")
+    assert pr.normalise_value("total_amount", "1.250.00", frozenset(), frozenset({"total_amount"})) == "1,250.00"
+    assert pr.normalise_value("seller_name", "1.250.00", frozenset(), frozenset({"total_amount"})) == "1.250.00"

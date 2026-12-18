@@ -45,7 +45,11 @@ def main() -> int:
     ap.add_argument("--soft", type=float)
     ap.add_argument("--step", type=float)
     ap.add_argument("--maxdx", type=float)
+    from scripts import template_switches
+
+    template_switches.add_option(ap)
     args = ap.parse_args()
+    switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
     from app.modules import layer_registration as lr
     for k, v in (("NEIGHBOURHOOD", args.nb), ("MIN_GAIN", args.gain), ("FORMAT_WEIGHT", args.soft), ("STEP", args.step), ("MAX_DX", args.maxdx)):
         if v is not None:

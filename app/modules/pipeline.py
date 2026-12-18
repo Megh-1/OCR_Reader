@@ -346,7 +346,10 @@ def process_page(
 
     # A chosen template the page does not match is recorded on the result, whichever way the page is then read.
     hint = {"requested": type_hint, "status": "matched" if identification.confirmed else (identification.reason or "no_match")} if type_hint else None
-    if page_first is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK:
+    # The fallback is for a chosen template that exists and that the page does not match. A hint naming no template at all is refused as
+    # "unknown_type_hint", whatever the switch: it is a mistake to report, not a page to place.
+    if (page_first is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK
+            and identification.reason != "unknown_type_hint"):
         log.info("page %d: does not match the chosen template %s (%s); identifying it as if none had been chosen", page_index, type_hint, identification.reason)
         identification = identify_document_type(processed.image_bytes, None)
 

@@ -70,6 +70,10 @@ Set in `deploy/pilot.env` (copy `deploy/pilot.env.example`; the real file is git
 | `READER_MODE` | | `page_first` | `page_first` reads every page with the page engines; `template` uses only the template path |
 | `READER_PAGE_ENGINES` | | `page_qwen3vl,page_glmocr` | which engines in `config/reader_engines.production.json` read pages |
 | `READER_PAGE_HALVES` | | `0` | `1` adds a second read of the top and bottom half of each page. Off: on DEV it changed 2 of 264 fields, with 0 wrong at auto either way, for 2.1x the GPU time per page (docs/halves-benchmark.md) |
+| `TEMPLATE_ASSIGN` | | `grow_digital` | how a matched template reads its boxes: `grow_digital` (on text-layer pages, the page's words are assigned to the boxes and a value that runs past its box is recovered; scans and photos read inside the box), `crop` (inside the box only, the behaviour before 2026-12-18), `grow` (every page; slower and worse on scans). Docs: template-extraction.md, template-ab-benchmark.md |
+| `TEMPLATE_COMBINE` | | `1` | compare the page engines' values with the template's box text on a matched page |
+| `TEMPLATE_BOX_ASSOCIATION` | | `1` | a value equal to its template box's text counts as under its field when the printed label is not found |
+| `TEMPLATE_HINT_FALLBACK` | | `1` | a page that fails the template chosen at upload, and that the page engines cannot read, is identified again instead of refused (it stays marked "set aside"). A chosen template that does not exist is always refused (`unknown_type_hint`) |
 | `BATCH_RETRY_INTERVALS` | | `30,120,600,1800` | seconds between attempts at a document; also how long a model-server outage is waited out (below) |
 | `WORKER_REPLICAS` | | `2` | number of worker containers |
 | `INTEGRATION_API_ENABLED` | | `1` | the client API under `/api/v1` ([integration-guide.md](integration-guide.md)) |

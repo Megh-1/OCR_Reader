@@ -77,6 +77,7 @@ def test_a_page_that_matches_the_chosen_template_is_marked_matched(engines, monk
 
 def test_without_page_engines_it_is_refused_as_before_unless_the_fallback_is_on(monkeypatch):
     monkeypatch.setattr(config, "READER_PAGE_ENGINES", [])  # page mode off
+    monkeypatch.setattr(config, "TEMPLATE_HINT_FALLBACK", False)  # on by default since configuration B
     identify, seen = _identify(matches_hint=False)
     monkeypatch.setattr(pipeline, "identify_document_type", identify)
     refused = pipeline.process_page(_page(), 0, HINT)

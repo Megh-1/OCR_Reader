@@ -79,8 +79,11 @@ def test_clean_match_produces_complete_result(client, unique_doc_type, monkeypat
         session.close()
 
 
-def test_unmatched_hint_rejects_and_enqueues_new_template_needed(client, unique_doc_type):
-    # unique_doc_type is never saved anywhere - a guaranteed-unresolvable hint.
+def test_unmatched_hint_rejects_and_enqueues_new_template_needed(client, unique_doc_type, monkeypatch):
+    # unique_doc_type is never saved anywhere - a guaranteed-unresolvable hint. Without TEMPLATE_HINT_FALLBACK (configuration A).
+    from app import config
+
+    monkeypatch.setattr(config, "TEMPLATE_HINT_FALLBACK", False)
     resp = client.post(
         "/documents/process",
         files={"file": ("sample.jpg", make_image_bytes(), "image/jpeg")},
@@ -102,6 +105,33 @@ def test_unmatched_hint_rejects_and_enqueues_new_template_needed(client, unique_
         assert row.status == "pending"
         assert row.payload["attempted_type_hint"] == unique_doc_type
         assert row.payload["rejection_reason"] == "unknown_type_hint"
+    finally:
+        session.close()
+
+
+def test_an_unknown_hint_is_refused_even_with_the_fallback_on(client, unique_doc_type, monkeypatch):
+    # TEMPLATE_HINT_FALLBACK (on by default, configuration B) is for a chosen template that exists and does not match the page. A hint
+    # that names no template is a mistake to report: refused as unknown_type_hint, never identified again.
+    from app import config
+    import app.modules.pipeline as pipeline
+
+    assert config.TEMPLATE_HINT_FALLBACK is True
+    seen = []
+    real = pipeline.identify_document_type
+    monkeypatch.setattr(pipeline, "identify_document_type", lambda image, type_hint=None: seen.append(type_hint) or real(image, type_hint))
+    resp = client.post(
+        "/documents/process",
+        files={"file": ("sample.jpg", make_image_bytes(), "image/jpeg")},
+        data={"type_hint": unique_doc_type},
+    )
+    page = resp.json()["pages"][0]
+    assert seen == [unique_doc_type]  # identified once, with the hint
+    assert page["confirmed"] is False and page["reason"] == "unknown_type_hint" and page["review_queue_id"] is not None
+    session = SessionLocal()
+    try:
+        row = session.get(ReviewQueueRecord, page["review_queue_id"])
+        assert row.entry_type == "new_template_needed" and row.payload["rejection_reason"] == "unknown_type_hint"
+        assert row.payload["attempted_type_hint"] == unique_doc_type
     finally:
         session.close()
 

@@ -122,7 +122,11 @@ def main() -> int:
     ap.add_argument("--manifest", type=Path, required=True)
     ap.add_argument("--extracted", type=Path, required=True)
     ap.add_argument("--limit", type=int)
+    from scripts import template_switches
+
+    template_switches.add_option(ap)
     args = ap.parse_args()
+    switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
 
     truth = json.loads(args.ground_truth.read_text(encoding="utf-8"))
     kinds = json.loads(args.manifest.read_text(encoding="utf-8"))["kinds"]
@@ -194,7 +198,7 @@ def main() -> int:
                 cause = "UNK"
             row["cause"] = cause
             rows.append(row)
-    out = {"docs": docs, "fields": rows}
+    out = {"template_switches": switches, "docs": docs, "fields": rows}
     print(json.dumps(out))
     return 0
 

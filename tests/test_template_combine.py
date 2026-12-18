@@ -82,6 +82,7 @@ def test_a_value_equal_to_its_template_box_is_associated_when_its_heading_is_mis
 
 def test_without_the_switch_the_missing_heading_still_holds_it(monkeypatch):
     monkeypatch.setattr(config, "TEMPLATE_COMBINE", True)
+    monkeypatch.setattr(config, "TEMPLATE_BOX_ASSOCIATION", False)  # on by default since configuration B
     words = form(headings={"gross": None})
     t = _tiers({"gross_weight": "250.0"}, words, _scan(words))["gross_weight"]
     assert t.tier == "spot_check" and "field_label_not_found" in t.reasons

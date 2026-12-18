@@ -74,25 +74,35 @@ def normalize_word(raw: str) -> str:
     return re.sub(r"[^a-z]", "", raw.lower())
 
 
+_WORD_KEYS = ("text", "conf", "left", "top", "height")
+
+
 def read_page_words(image: Image.Image) -> list[PageWord]:
-    """One full-page OCR; the words usable as landmarks, positioned as page fractions."""
+    """One full-page OCR; the words usable as landmarks, positioned as page fractions.
+
+    Word data that is missing or malformed (no dict, a key or a position missing, columns of different lengths, a value that is not a
+    number) gives no words for what cannot be read, never an exception: with too few words fit_alignment returns None, and the page is
+    identified and read at the template's stored boxes, as a page without landmarks is."""
     data = pytesseract.image_to_data(image, config=f"--psm {ALIGN_OCR_PSM}", output_type=Output.DICT)
+    if not isinstance(data, dict) or any(not isinstance(data.get(k), (list, tuple)) for k in _WORD_KEYS):
+        log.warning("alignment: the page's word data is missing or malformed (keys: %s); the page is read without alignment",
+                    sorted(data) if isinstance(data, dict) else type(data).__name__)
+        return []
+    if len({len(data[k]) for k in _WORD_KEYS}) != 1:
+        log.warning("alignment: the page's word data has columns of different lengths; the page is read without alignment")
+        return []
     words = []
     for i, raw in enumerate(data["text"]):
-        text = normalize_word(raw)
         try:
+            text = normalize_word(str(raw))
             conf = float(data["conf"][i])
-        except (TypeError, ValueError):
-            continue
-        if len(text) < ALIGN_MIN_WORD_LEN or conf < ALIGN_MIN_WORD_CONF:
-            continue
-        words.append(
-            PageWord(
-                text=text,
-                x=data["left"][i] / image.width,
-                y=(data["top"][i] + data["height"][i] / 2) / image.height,
-            )
-        )
+            if len(text) < ALIGN_MIN_WORD_LEN or conf < ALIGN_MIN_WORD_CONF:
+                continue
+            x = float(data["left"][i]) / image.width
+            y = (float(data["top"][i]) + float(data["height"][i]) / 2) / image.height
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue  # one unreadable word is skipped, not the page
+        words.append(PageWord(text=text, x=x, y=y))
     return words
 
 

@@ -651,7 +651,11 @@ LOC falls by 12, not clearly; ML and FMT rise (a grown value is longer, or the p
 An earlier grow run timed one scan at 10,288 s while four replays and the workers were running at once; it did not recur (slowest scan 41 s).
 grow on a scan costs the page-wide Tesseract read, ruling detection and 3x re-reads of the cells the page words missed.
 
-## Recommendation (defaults unchanged)
+## Recommendation
+
+**Adopted on 2026-12-18** as the default (configuration B) after the full-application run with verified DEV labels in
+[template-ab-benchmark.md](template-ab-benchmark.md): 229 vs 225 right, 89 vs 73 auto, 0 wrong at auto. `TEMPLATE_ASSIGN=crop` with the
+three other switches at `0` restores the earlier behaviour. The recommendation as written at Stage 9:
 
 * `TEMPLATE_ASSIGN=grow_digital`. Text-layer pages gain (demo_50 digital 608 -> 619 of 792, dev 110 -> 111) for about 2 s per page; scans and
   photos lose accuracy and four times the time with `grow` (demo_50 scan 92 -> 90, photo 16 -> 10, dev scan 28 -> 24), so they keep crop.

@@ -11,6 +11,10 @@ a change. The labels are UNVERIFIED drafts (SPLIT.json "label_verified": false),
 as such. If a bug is found by other means, mark that document "burned" in SPLIT.json by hand and ask for a replacement.
 
 Scoring is `export_batch_json.same`, imported, not copied.
+
+The numbers depend on the template switches the API was STARTED with (TEMPLATE_ASSIGN, TEMPLATE_COMBINE, TEMPLATE_BOX_ASSOCIATION,
+TEMPLATE_HINT_FALLBACK); this script cannot see or set them. Start that API with all four set explicitly
+(scripts/template_switches.py: A = all off, B = the app default) and name the configuration in the results.
 """
 
 from __future__ import annotations

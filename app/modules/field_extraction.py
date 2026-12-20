@@ -36,6 +36,7 @@ from app.models.text_layer import TextLayer, TextWord
 from app.modules.alignment import Alignment
 from app.modules.template_store import get_template_version
 from app import config
+from app.modules import paddle_ocr
 from app.modules import layer_registration
 from app.schemas import document_types
 from app.schemas.template import TemplateField, TemplateOut
@@ -48,7 +49,7 @@ class FieldExtractionResult:
     raw_text: str
     word_confidences: list[float]
     aggregate_confidence: float
-    psm_used: int  # 0 when the value came from a text layer - no OCR mode was involved
+    psm_used: int  # 0 when no Tesseract segmentation mode was involved
     source: str = "ocr"  # "ocr" | "text_layer"
     # Set by the template scan (TEMPLATE_ASSIGN=grow): how the value was found - "page_words" (assigned from the page word layer),
     # "cell_reread" (the cell re-read at 3x because the page words had nothing there) or "crop" (the box read as before) - with
@@ -229,6 +230,13 @@ def extract_field(image: Image.Image, field: TemplateField) -> FieldExtractionRe
     """
     box = clamped_crop_box(field.bbox, image.width, image.height, FIELD_CROP_MARGIN_PX)
     crop = image.crop(box)
+
+    if config.OCR_BACKEND == "paddleocr" and (words := paddle_ocr.read(crop)):
+        scores = [score for _, _, score in words]
+        return FieldExtractionResult(
+            field_id=field.id, raw_text=" ".join(text for text, _, _ in words),
+            word_confidences=scores, aggregate_confidence=_aggregate_confidence(scores), psm_used=0,
+        )
 
     declared_psm = PSM_BY_DATA_TYPE.get(field.data_type, DEFAULT_PSM)
     candidate_modes: list[tuple[int, str | None]] = [(declared_psm, None)]

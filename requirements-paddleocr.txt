@@ -1,0 +1,6 @@
+# Install with --no-deps after requirements-lock.txt to reuse headless OpenCV.
+rapidocr-onnxruntime==1.4.4
+shapely==2.2.0
+pyclipper==1.4.0
+six==1.17.0
+tqdm==4.70.2

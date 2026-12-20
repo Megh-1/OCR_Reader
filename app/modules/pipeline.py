@@ -397,6 +397,8 @@ def process_page(
             demoted = demote_auto(summary)
             log.info("page %d: read by Tesseract because the vision reader could not be used; %d auto value(s) capped at spot_check", page_index, demoted)
 
+        if config.OCR_BACKEND == "paddleocr" and text_layer is None:
+            extraction.force_review = True
         if extraction.force_review:
             # Engine selection has no measurement behind this template yet (cold start): whatever read the page, nothing is auto.
             forced_down = demote_auto(summary)
@@ -504,6 +506,7 @@ def _engine_config(extraction: PageExtraction, page_first) -> dict:
         specs = {}
     engines = [{"name": n, **({"kind": specs[n].kind, "model": specs[n].model, "role": specs[n].role} if n in specs else {})} for n in names]
     return {
+        "ocr_backend": config.OCR_BACKEND,
         "reader": extraction.reader, "reader_mode": config.READER_MODE, "engines": engines,
         "engines_down": page_first.engines_down if page_first is not None else [], "vlm_input": config.READER_VLM_INPUT,
     }

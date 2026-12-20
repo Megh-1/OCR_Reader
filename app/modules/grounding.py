@@ -1,7 +1,7 @@
 """Grounding: is a read value actually on the page?
 
 A value is grounded when it occurs in the page's text layer (a digital PDF) or, for a scan or photo, matches the page's own words as a whole-page
-Tesseract read finds them (fuzzy). It looks only at the page, never at another reading, so a model that invents a plausible value is caught.
+OCR read finds them (fuzzy). It looks only at the page, never at another reading, so a model that invents a plausible value is caught.
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ import pytesseract
 from PIL import Image
 from rapidfuzz import fuzz
 
+from app import config
+from app.modules.locate import page_words
 from app.models.text_layer import TextLayer
 
 GROUNDED_FUZZY = 90.0  # a scan / photo value must match the page's OCR words at least this well (partial ratio)
@@ -61,5 +63,8 @@ def page_text(image_bytes: Optional[bytes], layer: Optional[TextLayer], ocr: boo
     layer_text = _squash(" ".join(w.text for w in layer.words)) if layer is not None else ""
     ocr_text = ""
     if ocr and image_bytes:
-        ocr_text = _squash(pytesseract.image_to_string(Image.open(io.BytesIO(image_bytes)), config="--psm 6"))
+        if config.OCR_BACKEND == "paddleocr":
+            ocr_text = _squash(" ".join(text for text, _ in page_words(image_bytes)))
+        else:
+            ocr_text = _squash(pytesseract.image_to_string(Image.open(io.BytesIO(image_bytes)), config="--psm 6"))
     return PageText(layer=layer_text, ocr=ocr_text)

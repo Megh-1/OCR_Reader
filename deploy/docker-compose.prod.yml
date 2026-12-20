@@ -21,6 +21,7 @@ x-app-env: &app-env
   READER_ENGINES_FILE: /app/config/reader_engines.production.json
   OLLAMA_URL: ${OLLAMA_URL:?set OLLAMA_URL in deploy/pilot.env}
   OLLAMA_TOKEN: ${OLLAMA_TOKEN:-}
+  OCR_BACKEND: ${OCR_BACKEND:-tesseract}
   READER_MODE: ${READER_MODE:-page_first}
   READER_PAGE_ENGINES: ${READER_PAGE_ENGINES:-page_qwen3vl,page_glmocr}
   READER_PAGE_HALVES: ${READER_PAGE_HALVES:-0}
@@ -70,6 +71,8 @@ services:
     build:
       context: ..
       target: runtime
+      args:
+        INSTALL_PADDLEOCR: ${INSTALL_PADDLEOCR:-0}
     image: awb-pilot/api:${IMAGE_TAG:-local}
     restart: unless-stopped
     environment: *app-env

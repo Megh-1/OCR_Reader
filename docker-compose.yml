@@ -50,8 +50,11 @@ services:
     build:
       context: .
       target: runtime
+      args:
+        INSTALL_PADDLEOCR: ${INSTALL_PADDLEOCR:-0}
     image: idp-pipeline:runtime
     environment:
+      OCR_BACKEND: ${OCR_BACKEND:-tesseract}
       DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:-idp}@postgres:5432/idp_pipeline
       REDIS_URL: redis://redis:6379/0
       # Vision-model reader (optional): the URL of scripts/gpu/serve_reader.py on a GPU machine. Unset = Tesseract only.
@@ -84,6 +87,7 @@ services:
     image: idp-pipeline:runtime
     command: ["python", "-m", "app.worker"]
     environment:
+      OCR_BACKEND: ${OCR_BACKEND:-tesseract}
       DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:-idp}@postgres:5432/idp_pipeline
       REDIS_URL: redis://redis:6379/0
       # Vision-model reader (optional): the URL of scripts/gpu/serve_reader.py on a GPU machine. Unset = Tesseract only.

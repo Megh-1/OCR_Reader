@@ -191,4 +191,71 @@ AIR_WAYBILL_BKK = TemplateIn(
     ],
 )
 
+
+# --- air_waybill_acn -------------------------------------------------------------------------------
+# The form that prints "(Air Consignment note)" under "Air Waybill" (one dev document, a Mumbai agent's system). It passes `air_waybill`'s
+# anchors, but that template's boxes were cut tight around another print's values: here the cargo row sits 0.012 lower and amounts are
+# right-aligned in wider cells, 0.04-0.09 further right, so the boxes missed them and registration then moved them onto the headings.
+# Boxes are the printed CELLS: every edge is a rule the PDF draws, or the underside of the cell's own heading. Nothing here was cut from a
+# typed value. Page frame: A4 text-native. ONE document: how it does on another document of this form is not known.
+# Optional: not in seed_templates.ALL_TEMPLATES, written only when named (`seed_templates.py --only ...,air_waybill_acn`).
+AIR_WAYBILL_ACN = TemplateIn(
+    template_id="air_waybill_acn",
+    hints={"page_aspect_ratio": 595.3 / 841.9, "ruled_form": True},
+    landmarks=landmarks("air_waybill_acn"),
+    checks=checks(),
+    anchors=[
+        # The one heading the other forms lack. Read with the crop's margin, which takes in its neighbours, it scored 67 here and 0-37 on
+        # the seven other dev pages; the threshold sits in that gap, as air_waybill_bkk's small anchor does ...
+        {"text": "(Air Consignment note)", "bbox": [0.5085, 0.1020, 0.6050, 0.1125], "match_threshold": 0.55},
+        # ... and a shared one far from it. A page that passes air_waybill too is this form: air_waybill yields to it (hints.yields_to).
+        {"text": "Nature and Quantity of Goods (incl. Dimensions or Volume)", "bbox": [0.7500, 0.4790, 0.8800, 0.5005], "match_threshold": 0.70},
+    ],
+    fields=[
+        _field("awb_number", "AWB Number", (0.6200, 0.0480, 0.9555, 0.0770), AWB, extract_pattern=AWB_FROM_BOX, squash_spaces=True, checksum="iata_awb_mod7"),
+        # The airline's name stands beside the "Air Waybill" heading, right of "(Air Consignment note)".
+        _field("carrier", "Carrier", (0.6060, 0.0795, 0.9555, 0.1010), r"^[A-Za-z][A-Za-z .&-]{2,40}$"),
+        # parties: the first typed line is the name, the rest of the cell the address
+        _field("shipper_name", "Shipper Name", (0.0605, 0.0930, 0.4979, 0.1072)),
+        _field("shipper_address", "Shipper Address", (0.0605, 0.1072, 0.4979, 0.1624), multiline=True),
+        _field("consignee_name", "Consignee Name", (0.0605, 0.1760, 0.4979, 0.1885)),
+        _field("consignee_address", "Consignee Address", (0.0605, 0.1885, 0.4979, 0.2480), multiline=True),
+        _field("agent_name", "Issuing Agent", (0.0605, 0.2595, 0.4979, 0.2765)),  # the name line; the city and telephone stand on the next
+        _field("agent_iata_code", "Agent IATA Code", (0.0605, 0.3170, 0.2681, 0.3344), AGENT_IATA),
+        # routing
+        _field("airport_of_departure", "Airport of Departure", (0.0605, 0.3450, 0.4979, 0.3609)),
+        _field("destination_code", "Destination Code", (0.0605, 0.3725, 0.1059, 0.3901), r"^[A-Z]{3}$"),
+        _field("first_carrier_code", "First Carrier", (0.1059, 0.3725, 0.3245, 0.3901), rf"^{DESIGNATOR}$"),
+        _field("airport_of_destination", "Airport of Destination", (0.0618, 0.4020, 0.2672, 0.4216), r"^[A-Za-z][A-Za-z ,.()\-]{2,40}$"),
+        # the first leg's half of the Flight/Date cell: the flight on one line, its date on the next
+        _field("flight_date", "Flight / Date", (0.2672, 0.3915, 0.3849, 0.4216)),
+        # charge declarations
+        _field("currency", "Currency", (0.4979, 0.3725, 0.5456, 0.3901), r"^[A-Z]{3}$"),
+        _field("charges_code", "Charges Code", (0.5456, 0.3805, 0.5897, 0.3901), r"^[A-Z]{2}$"),
+        _field("declared_value_carriage", "Declared Value for Carriage", (0.6965, 0.3725, 0.8315, 0.3901), DECLARED_VALUE),
+        _field("declared_value_customs", "Declared Value for Customs", (0.8315, 0.3725, 0.9555, 0.3901), DECLARED_VALUE),
+        _field("accounting_information", "Accounting Information", (0.4979, 0.2595, 0.9555, 0.3609), multiline=True),
+        # cargo: the first row under the headings' rule, one column per box
+        _field("pieces_rcp", "No. of Pieces (RCP)", (0.0605, 0.5080, 0.1029, 0.5500), r"^\d{1,4}$"),
+        _field("gross_weight", "Gross Weight", (0.1029, 0.5080, 0.1975, 0.5500), NUMBER),
+        _field("rate_class", "Rate Class", (0.2160, 0.5080, 0.2361, 0.5500), r"^[A-Z]$", enum=True),
+        _field("chargeable_weight", "Chargeable Weight", (0.3324, 0.5080, 0.4221, 0.5500), NUMBER, extract_pattern=FIRST_NUMBER),
+        _field("rate_charge", "Rate / Charge", (0.4326, 0.5080, 0.5319, 0.5500), NUMBER),
+        _field("total_charge", "Total", (0.5424, 0.5080, 0.6580, 0.5500), NUMBER),
+        _field("nature_of_goods", "Nature and Quantity of Goods", (0.6685, 0.5080, 0.9555, 0.7077), extract_pattern=DESCRIPTION, multiline=True),
+        _field("hs_code", "HS Code", (0.6685, 0.5080, 0.9555, 0.7077), HS_CODE_VALID, from_field="nature_of_goods", extract_pattern=HS_CODE, optional=True),
+        _field("invoice_reference", "Invoice Reference", (0.6685, 0.5080, 0.9555, 0.7077), r"^[A-Z0-9][A-Z0-9/\- ]{3,25}$",
+               from_field="nature_of_goods", extract_pattern=INVOICE, optional=True),
+        # totals: the prepaid column, between the cell's left edge and the prepaid / collect divider
+        _field("prepaid_weight_charge", "Prepaid Weight Charge", (0.0605, 0.7190, 0.2287, 0.7331), NUMBER),
+        _field("total_other_charges_agent", "Total Other Charges Due Agent", (0.0605, 0.8000, 0.2287, 0.8190), NUMBER),
+        _field("total_other_charges_carrier", "Total Other Charges Due Carrier", (0.0605, 0.8300, 0.2287, 0.8482), NUMBER),
+        _field("total_prepaid", "Total Prepaid", (0.0605, 0.8892, 0.2287, 0.9046), NUMBER),
+        # execution: typed above the line its captions stand under
+        _field("executed_date", "Executed On (Date)", (0.3981, 0.8990, 0.5400, 0.9178), DATE),
+        _field("executed_place", "Executed At (Place)", (0.5400, 0.8990, 0.7000, 0.9178), PLACE),
+    ],
+)
+
 ALL = [AIR_WAYBILL_BKK]
+OPTIONAL = [AIR_WAYBILL_ACN]  # seeded only when named

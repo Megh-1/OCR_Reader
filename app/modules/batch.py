@@ -47,6 +47,7 @@ from app.modules import audit, page_pipeline
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
+from app.models.template import TemplateRecord
 from app.modules.ingestion import IngestionError
 from app.modules.pipeline import ProcessDocumentResponse, prepare_document, process_page
 from app.schemas.batch import (
@@ -153,7 +154,11 @@ def register_uploads(
     """
     batch_id = uuid.uuid4().hex
     now = _now()
-    session.add(BatchRecord(id=batch_id, created_at=now, type_hint=type_hint, owner=principal.owner))
+    # A newly saved version can add fields while uploads wait in Redis.
+    version = session.scalar(
+        select(TemplateRecord.version).where(TemplateRecord.doc_type == type_hint).order_by(TemplateRecord.version.desc()).limit(1)
+    ) if type_hint else None
+    session.add(BatchRecord(id=batch_id, created_at=now, type_hint=type_hint, template_version=version, owner=principal.owner))
     # The models declare no relationship(), so SQLAlchemy does not know the documents depend on
     # the batch row and may insert them first (it did, and hit the foreign key).
     session.flush()
@@ -344,13 +349,13 @@ def process_batch_document(document_id: int) -> None:
         record.started_at = record.started_at or _now()
         payload, filename = record.payload, record.filename
         batch = session.get(BatchRecord, record.batch_id)
-        type_hint, owner = batch.type_hint, batch.owner
+        type_hint, version, owner = batch.type_hint, batch.template_version, batch.owner
         attempt = record.attempts
         session.commit()
 
     log.info("batch document %s: attempt %d", document_id, attempt)
     try:
-        _run(document_id, payload, filename, type_hint, owner)
+        _run(document_id, payload, filename, type_hint, owner, version)
     except IngestionError as exc:
         # Permanent: return normally so RQ does not retry it.
         _finish(document_id, "failed", error=f"{exc.reason_code}: {exc}")
@@ -387,7 +392,8 @@ def _check_inference() -> None:
     log.warning("no page engine answers and no retry is left: reading without them; nothing on this document can be auto")
 
 
-def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str], owner: Optional[str] = None) -> None:
+def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str], owner: Optional[str] = None,
+         template_version: Optional[int] = None) -> None:
     pages, metadata, text_layers = prepare_document(payload, filename, type_hint)
     _check_inference()  # after ingestion (a bad file fails for good), before any page writes a result
 
@@ -396,7 +402,7 @@ def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[st
 
     # Ingestion is deterministic, so page i of a retry is page i of the first attempt.
     for i in range(len(done), len(pages)):
-        done.append(process_page(pages[i], i, type_hint, text_layers[i], owner=owner).model_dump(mode="json"))
+        done.append(process_page(pages[i], i, type_hint, text_layers[i], owner=owner, template_version=template_version).model_dump(mode="json"))
         _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count, "pages": done})
 
     # Validate the assembled body against the response model the synchronous endpoint returns.

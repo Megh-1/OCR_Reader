@@ -53,6 +53,8 @@ export const REASONS = {
   // page-engine reads (app/modules/page_tiers.py)
   blank: 'Nothing read for this field',
   readers_disagree: 'The readers disagree',
+  template_no_match: 'The chosen layout did not match. Check this field on the page.',
+  selected_field: 'Check this selected field before export.',
   not_grounded: 'Not found on the page text',
   single_reader: 'Only one reader answered',
   no_second_reader_value: 'The second reader gave no value',

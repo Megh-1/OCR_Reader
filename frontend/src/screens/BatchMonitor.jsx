@@ -288,9 +288,9 @@ export default function BatchMonitor({ param, onQueueChange }) {
           )}
 
           <Label>
-            Document type
+            Template
             <NativeSelect value={typeHint} onChange={(e) => setTypeHint(e.target.value)}>
-              <option value="">Detect automatically (recommended)</option>
+              <option value="">Detect automatically</option>
               {templates.map((t) => (
                 <option key={t} value={t}>
                   {t}
@@ -299,6 +299,9 @@ export default function BatchMonitor({ param, onQueueChange }) {
             </NativeSelect>
           </Label>
 
+          <p className="text-xs text-foreground-secondary">
+            Need just one field? Save a one-field template in Advanced tools → Templates, then select it here.
+          </p>
           <Button variant="primary" size="lg" disabled={!files.length || submitting} onClick={handleSubmit}>
             <Play />
             {submitting ? 'Uploading…' : files.length ? `Process ${files.length} document${files.length > 1 ? 's' : ''}` : 'Process documents'}

@@ -38,9 +38,9 @@ from app.modules.vlm_reader import reader as vlm
 from app.modules.vlm_reader.client import ReaderUnavailable
 from app.modules.vlm_reader.engines import load_registry
 from app.modules.review_queue import enqueue_field_review, enqueue_new_template_needed, enqueue_spot_check
-from app.modules.template_store import get_template_version
+from app.modules.template_store import get_latest_template, get_template_version
 from app.modules.type_identification import identify_document_type
-from app.modules.validation import demote_auto, demote_fields, has_validator, validate_fields
+from app.modules.validation import FieldValidationResult, ValidationSummary, demote_auto, demote_fields, has_validator, validate_fields
 from app.schemas.extraction_result import CompiledResult
 from app.schemas.template import TemplateOut
 
@@ -287,7 +287,8 @@ def prepare_document(
 
 
 def process_page(
-    page_bytes: bytes, page_index: int, type_hint: Optional[str], text_layer: Optional[TextLayer] = None, owner: Optional[str] = None
+    page_bytes: bytes, page_index: int, type_hint: Optional[str], text_layer: Optional[TextLayer] = None, owner: Optional[str] = None,
+    template_version: Optional[int] = None,
 ) -> PageResult:
     """
     Modules 2 -> 8 for one page, persisting its result and enqueueing whatever
@@ -318,7 +319,14 @@ def process_page(
             page_index, processed.skew_angle_detected, processed.deskew_method, processed.deskew_applied,
         )
 
-    identification = identify_document_type(processed.image_bytes, type_hint)
+    requested = None
+    if type_hint and template_version is not None:
+        requested = get_template_version(type_hint, template_version)
+        if requested is None:
+            raise RuntimeError("The selected template version is no longer available")
+        identification = identify_document_type(processed.image_bytes, type_hint, requested=requested)
+    else:
+        identification = identify_document_type(processed.image_bytes, type_hint)
 
     # Page-first mode (READER_PAGE_ENGINES set): pretrained page engines read the whole page with no template, and a matching template adds
     # its own read as a second reader. None = not usable for this page (no engine answered, or the page is not an air waybill schema), and the
@@ -327,8 +335,16 @@ def process_page(
     blocked: dict[str, list[str]] = {}  # template path: why each accepted field may not be approved unseen
     vlm_info: Optional[dict] = None
     engines_down: list[str] = []
-    if page_pipeline.enabled():
-        matched_template = get_template_version(identification.template_id, identification.version) if identification.confirmed else None
+    matched_template = (requested or get_template_version(identification.template_id, identification.version)) if identification.confirmed else None
+    selection = None
+    if type_hint and identification.reason != "unknown_type_hint":
+        requested = requested or matched_template or get_latest_template(type_hint)
+        if requested and requested.fields and (
+            requested.hints.is_part or len(requested.fields) == 1 or not page_pipeline.reads_page_first(requested)
+        ):
+            selection = requested
+    if (page_pipeline.enabled() and identification.reason != "unknown_type_hint"
+            and (selection is None or matched_template is None or config.SELECTIVE_PAGE_READER)):
         vlm_bytes, vlm_info = page_prep.vlm_image(prep)
         crop_runs: list[PageExtraction] = []
 
@@ -342,23 +358,33 @@ def process_page(
             processed.field_image_bytes,
             vlm_bytes=vlm_bytes,
             template_boxes=_field_boxes(matched_template, identification.alignment) if matched_template is not None else None,
+            selection=selection,
         )
 
     # A chosen template the page does not match is recorded on the result, whichever way the page is then read.
     hint = {"requested": type_hint, "status": "matched" if identification.confirmed else (identification.reason or "no_match")} if type_hint else None
     # The fallback is for a chosen template that exists and that the page does not match. A hint naming no template at all is refused as
     # "unknown_type_hint", whatever the switch: it is a mistake to report, not a page to place.
-    if (page_first is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK
+    if (page_first is None and selection is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK
             and identification.reason != "unknown_type_hint"):
         log.info("page %d: does not match the chosen template %s (%s); identifying it as if none had been chosen", page_index, type_hint, identification.reason)
         identification = identify_document_type(processed.image_bytes, None)
 
-    if page_first is None and not identification.confirmed:
+    if page_first is None and selection is None and not identification.confirmed:
         queue_id = enqueue_new_template_needed(type_hint, identification.reason)
         audit.record_now("extraction.unrecognised", audit.SYSTEM, requested_by=owner, queue_id=queue_id, reason=identification.reason)
         return PageResult(page_index=page_index, confirmed=False, reason=identification.reason, review_queue_id=queue_id)
 
-    if page_first is not None:
+    manual = page_first is None and selection is not None and not identification.confirmed
+    if manual:
+        # No safe coordinates or AI answer. Keep the page reviewable without trying a broader template.
+        template = selection
+        field_boxes = {}
+        extraction = PageExtraction(fields={}, review_image_bytes=processed.field_image_bytes, text_native=False, reader="manual")
+        summary = ValidationSummary(accepted={}, flagged={
+            f.id: FieldValidationResult(f.id, "", 0.0, False, ["template_no_match"], "review") for f in template.fields
+        })
+    elif page_first is not None:
         template = page_first.template
         extraction = PageExtraction(
             fields=page_first.crop_fields or {}, review_image_bytes=page_first.crop_review_image or processed.field_image_bytes,
@@ -378,7 +404,7 @@ def process_page(
     else:
         # get_template_version, not get_latest_template - extract_fields/validate_fields
         # both need the EXACT version Module 5 just confirmed against.
-        template = get_template_version(identification.template_id, identification.version)
+        template = matched_template or get_template_version(identification.template_id, identification.version)
 
         # Reads from field_image_bytes, never image_bytes, on the raster path: the
         # binarized rendering that makes anchors detectable destroys the stroke
@@ -410,6 +436,8 @@ def process_page(
         blocked = eligibility.cap_single_read(template, summary)
 
     compiled = compile_output(template.template_id, template.version, summary)
+    if manual:
+        compiled.template_matched = False
     if page_first is not None:
         compiled.template_matched = page_first.matched
         for fid, t in page_first.tiers.items():

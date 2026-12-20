@@ -68,17 +68,18 @@ The rules make 13 of the 264 DEV label rows out of date: all 8 `nature_of_goods`
 people, so they were **not** changed; `data/eval_real/dev/relabel_label_rules.csv` (local) lists the rows to read again. Until then only
 the other 251 rows can be scored. With `air_waybill_acn`:
 
-| 251 rows whose label is still valid | right | auto | wrong at auto |
+| with `air_waybill_acn` | right of the 251 rows whose label is still valid | auto of those 251 | wrong at auto, all 264 rows |
 |---|---|---|---|
 | configuration B | 227 | 97 | 0 |
+| B and the label rules | 229 | 97 | 0 |
 | configuration C (B, both levers and the label rules) | **233** | **99** | 0 |
 
-On their own the rules fix `flight_date` and `accounting_information` (scan) and break no row whose label is still valid.
+On their own the rules fix `flight_date` and `accounting_information` (scan). They break no row whose label is still valid. Five rows that now
+score wrong (3 `nature_of_goods`, 2 `hs_code`) are all among the 13 to read again.
 
-Against the outdated labels that run showed 1 wrong at auto: a three-code `hs_code` list, where the old label holds only the first code. The
-list had been put together from the goods text, so such a list is now never `auto` (`completed_by_label_rule`). The table was measured
-before that cap and before text-layer pages complete the list from the printed goods text; neither touches the 251 rows.
+A tariff-code list that a rule put together from the goods text is never `auto` (`completed_by_label_rule`). Without that cap one such list
+was approved: three codes, where the outdated label holds only the first.
 
-**Cost:** `nature_of_goods` on the digital pages goes from auto to review, because the saved engine reads were made with the old question and
-hold only the description. The new question (`DocumentType.output_rules`) has **not been measured**: that needs a GPU run. On scans the whole
+**Cost:** six fields go from auto to a person, all among those 13 rows (3 `nature_of_goods` on digital pages, 3 `hs_code`), because the saved
+engine reads were made with the old question: they hold only the description and, mostly, one code. The new question (`DocumentType.output_rules`) has **not been measured**: that needs a GPU run. On scans the whole
 goods text depends on it.

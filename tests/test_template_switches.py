@@ -20,8 +20,8 @@ def _restore(monkeypatch):
 def test_a_is_every_switch_off_whatever_the_app_default():
     assert config.TEMPLATE_ASSIGN == "grow_digital"  # the app default (configuration B)
     recorded = ts.apply("A")
-    assert recorded == {"name": "A", "TEMPLATE_ASSIGN": "crop", "TEMPLATE_COMBINE": "0", "TEMPLATE_BOX_ASSOCIATION": "0",
-                        "TEMPLATE_HINT_FALLBACK": "0"}
+    assert recorded == {"name": "A", **ts.CONFIGS["A"]}
+    assert {v for k, v in recorded.items() if k not in ("name", "TEMPLATE_ASSIGN")} == {"0"}
     assert (config.TEMPLATE_ASSIGN, config.TEMPLATE_COMBINE, config.TEMPLATE_BOX_ASSOCIATION, config.TEMPLATE_HINT_FALLBACK) == (
         "crop", False, False, False)
     assert not config.template_grows(text_layer=True)
@@ -38,10 +38,10 @@ def test_b_sets_every_switch_on_and_is_passed_to_what_the_script_starts():
 
 def test_env_needs_every_switch_set(monkeypatch):
     monkeypatch.setenv("TEMPLATE_ASSIGN", "grow")
-    with pytest.raises(SystemExit, match="missing TEMPLATE_COMBINE, TEMPLATE_BOX_ASSOCIATION, TEMPLATE_HINT_FALLBACK"):
+    with pytest.raises(SystemExit, match="missing TEMPLATE_COMBINE, TEMPLATE_BOX_ASSOCIATION, TEMPLATE_HINT_FALLBACK, "):
         ts.apply("env")
-    for key, value in (("TEMPLATE_COMBINE", "1"), ("TEMPLATE_BOX_ASSOCIATION", "0"), ("TEMPLATE_HINT_FALLBACK", "0")):
-        monkeypatch.setenv(key, value)
+    for key in ts.KEYS[1:]:
+        monkeypatch.setenv(key, "1" if key == "TEMPLATE_COMBINE" else "0")
     assert ts.apply("env")["TEMPLATE_ASSIGN"] == "grow" and config.TEMPLATE_COMBINE and not config.TEMPLATE_BOX_ASSOCIATION
 
 
@@ -50,3 +50,11 @@ def test_the_option_defaults_to_a():
     ts.add_option(parser)
     assert parser.parse_args([]).template_config == "A"
     assert parser.parse_args(["--template-config", "B"]).template_config == "B"
+
+
+def test_c_is_b_with_every_lever_on():
+    b, c = ts.CONFIGS["B"], ts.CONFIGS["C"]
+    levers = {k for k in ts.KEYS if b[k] != c[k]}
+    assert levers == {k for k in ts.KEYS if not k.startswith("TEMPLATE_")} and all((b[k], c[k]) == ("0", "1") for k in levers)
+    ts.apply("C")
+    assert all(getattr(config, k) is True for k in levers)

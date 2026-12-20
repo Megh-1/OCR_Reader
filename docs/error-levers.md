@@ -35,3 +35,29 @@ Every other DEV document keeps its template.
 
 **Tried and dropped:** leaving heading words out of registration. It changed nothing on DEV once the form had its template, and lost 18 right
 fields on the synthetic demo_50 digital pages (608 -> 590 of 792).
+
+## 2. Whose characters are kept: two levers (`app/modules/page_tiers.py`)
+
+* **`TEXT_LAYER_FORMATTING`**: on a text-layer page, when the template's box text and the engine's value are the same apart from formatting
+  (`validators.same_after_normalising`: case, punctuation, spaces, number and date notation), the printed characters are the value. A real
+  difference is untouched, and box text that fails the field's own rule is not taken.
+* **`SECOND_READER_FALLBACK`**: when the primary engine's value fails the field's own rule (format, check digit, validator type, or a check
+  on that field alone) and another page engine's value passes it, that value is kept. It is **always `review`** (`second_reader_used`): the
+  readers disagree. It also clears no finding on another field and confirms no other field through a cross-check.
+
+Both run before the tier decision, so every rule and check sees the value that is kept. Fixes and breaks over all 264 fields:
+
+| on top of configuration B | right | auto | wrong at auto | fixes | breaks |
+|---|---|---|---|---|---|
+| nothing | 230 | 100 | 0 | | |
+| `TEXT_LAYER_FORMATTING` | 232 | 102 | 0 | 2 | 0 |
+| `SECOND_READER_FALLBACK` | 234 | 100 | 0 | 4 | 0 |
+| both | 236 | 102 | 0 | 6 | 0 |
+| **both, with `air_waybill_acn`** | **239** | **105** | 0 | 5 (one is already fixed by the template) | 0 |
+
+Fixed by formatting: `accounting_information`, `shipper_name` (digital). Fixed by the second reader: `currency`, `hs_code`,
+`agent_iata_code` (scan), and `declared_value_customs` (digital) when the form has no template of its own.
+
+**Limits.** The levers were chosen on these same 8 documents, so confirm them on others.
+
+**Switches:** both default to `0` in app/config.py, `.env.example` and `deploy/`. Measuring scripts: `--template-config C` is B with the levers on.

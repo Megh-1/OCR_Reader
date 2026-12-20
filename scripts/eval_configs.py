@@ -103,7 +103,8 @@ def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev"
                 others["crop"] = {fid: e.raw_text for fid, e in read.fields.items()}
                 scan = read.scan
         tiers = tier_fields(AIR_WAYBILL, {fid: (f["value"], f.get("source_text", "")) for fid, f in d["fields"].items()}, d["reader"], others, _page_text(split, entry),
-                           _layout(split, entry, {fid: f["value"] for fid, f in d["fields"].items()}), scan=scan, template_reader="crop" if scan is not None else None)
+                           _layout(split, entry, {fid: f["value"] for fid, f in d["fields"].items()}), scan=scan, template_reader="crop" if scan is not None else None,
+                           page_engines=[n for n in others if n != "crop"])
         docs[entry["doc_id"]] = {
             "status": "ok", "template_id": None,
             "fields": {fid: {"value": t.value, "tier": t.tier, "engines": t.engines, "grounded": t.grounded, "associated": t.field_associated, "agreed": t.agreed, "reasons": t.reasons,

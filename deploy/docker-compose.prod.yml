@@ -32,6 +32,7 @@ x-app-env: &app-env
   # Which reader's characters are kept: off until decided (docs/error-levers.md)
   TEXT_LAYER_FORMATTING: ${TEXT_LAYER_FORMATTING:-0}
   SECOND_READER_FALLBACK: ${SECOND_READER_FALLBACK:-0}
+  LABEL_RULES: ${LABEL_RULES:-0} # docs/label-rules.md
   BATCH_RETRY_INTERVALS: ${BATCH_RETRY_INTERVALS:-30,120,600,1800}
   VLM_READER_PROFILE_DIR: /app/reader_profiles
   INTEGRATION_API_ENABLED: ${INTEGRATION_API_ENABLED:-1}

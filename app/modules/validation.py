@@ -27,7 +27,7 @@ regex; a value with the right shape and one wrong digit (176-14247731 for
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field as dataclass_field
+from dataclasses import dataclass, field as dataclass_field, replace
 from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, ValidationError, field_validator
@@ -254,6 +254,19 @@ def cross_check_reason(outcome: CheckOutcome) -> str:
     return f"cross_check_failed:{outcome.label}"
 
 
+def _validate_items(template, field: TemplateField, extraction: FieldExtractionResult) -> FieldValidationResult:
+    """validate_field; a field that holds a list (every HS code, docs/label-rules.md) has each item judged by the field's rules."""
+    from app.modules import label_rules
+
+    items = label_rules.items(template, field.id, extraction.raw_text.strip())
+    if len(items) < 2:
+        return validate_field(field, extraction)
+    results = [validate_field(field, replace(extraction, raw_text=item)) for item in items]
+    worst = next((r for r in results if not r.accepted), results[0])
+    worst.value, worst.reasons = extraction.raw_text, list(dict.fromkeys(x for r in results for x in r.reasons))
+    return worst
+
+
 def validate_fields(template: TemplateOut, extractions: dict[str, FieldExtractionResult]) -> ValidationSummary:
     """Runs validate_field for every field in `template`, pre-partitioned
     into accepted/flagged so Module 8 doesn't have to re-derive the split.
@@ -266,7 +279,7 @@ def validate_fields(template: TemplateOut, extractions: dict[str, FieldExtractio
     flagged: dict[str, FieldValidationResult] = {}
 
     for field in template.fields:
-        result = validate_field(field, extractions[field.id])
+        result = _validate_items(template, field, extractions[field.id])
         if result.accepted:
             accepted[field.id] = result
         else:

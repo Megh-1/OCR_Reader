@@ -8,7 +8,7 @@ are started with.
 
     A    TEMPLATE_ASSIGN=crop          TEMPLATE_COMBINE=0  TEMPLATE_BOX_ASSOCIATION=0  TEMPLATE_HINT_FALLBACK=0   (switches off)
     B    TEMPLATE_ASSIGN=grow_digital  TEMPLATE_COMBINE=1  TEMPLATE_BOX_ASSOCIATION=1  TEMPLATE_HINT_FALLBACK=1   (the app default)
-    C    B, with the levers of docs/error-levers.md on (TEXT_LAYER_FORMATTING=1, SECOND_READER_FALLBACK=1; both 0 in A and B)
+    C    B, with the levers of docs/error-levers.md on (TEXT_LAYER_FORMATTING=1, SECOND_READER_FALLBACK=1, LABEL_RULES=1; all 0 in A and B)
     env  every switch taken from the environment, each of which must be set: for any other combination
 
 Scripts with the option: eval_configs.py (the dev replay), loop_taxonomy.py, evaluate_forms.py, evaluate_layer_registration.py,
@@ -24,7 +24,7 @@ import argparse
 import os
 import sys
 
-_LEVERS_OFF = {"TEXT_LAYER_FORMATTING": "0", "SECOND_READER_FALLBACK": "0"}
+_LEVERS_OFF = {"TEXT_LAYER_FORMATTING": "0", "SECOND_READER_FALLBACK": "0", "LABEL_RULES": "0"}
 CONFIGS: dict[str, dict[str, str]] = {
     "A": {"TEMPLATE_ASSIGN": "crop", "TEMPLATE_COMBINE": "0", "TEMPLATE_BOX_ASSOCIATION": "0", "TEMPLATE_HINT_FALLBACK": "0", **_LEVERS_OFF},
     "B": {"TEMPLATE_ASSIGN": "grow_digital", "TEMPLATE_COMBINE": "1", "TEMPLATE_BOX_ASSOCIATION": "1", "TEMPLATE_HINT_FALLBACK": "1", **_LEVERS_OFF},

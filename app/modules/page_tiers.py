@@ -23,7 +23,7 @@ from dataclasses import dataclass, field as dc_field
 from typing import Mapping, Optional, Sequence
 
 from app import config
-from app.modules import eligibility, validators
+from app.modules import eligibility, label_rules, validators
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import Association, PageLayout
 from app.modules.grounding import PageText
@@ -93,6 +93,11 @@ def tier_fields(
     template's box_assign.TemplateScan of the page and `template_reader` the name its read has in `others` (TEMPLATE_COMBINE and
     TEMPLATE_BOX_ASSOCIATION, config.py). `page_engines` names the other page engines in `others` (SECOND_READER_FALLBACK)."""
     values = {f.id: primary.get(f.id, ("", ""))[0] or "" for f in template.fields}
+    completed: frozenset[str] = frozenset()
+    if config.LABEL_RULES:  # every reader's values say the same thing about a field before they are compared (docs/label-rules.md)
+        printed = others.get(template_reader or "", {}) if scan is not None and scan.layer.source == "text_layer" else {}
+        values, completed = label_rules.complete(template, values, printed)
+        others = {name: label_rules.apply(template, vals) for name, vals in others.items()}
     before = _validate(template, values) if config.SECOND_READER_FALLBACK else None
     taken = _take_second_reader(template, values, others, [n for n in page_engines if n in others]) if config.SECOND_READER_FALLBACK else {}
     if config.TEXT_LAYER_FORMATTING and scan is not None and scan.layer.source == "text_layer" and template_reader in others:
@@ -120,7 +125,8 @@ def tier_fields(
                                         psm_used=0, source="page") for f in template.fields}).flagged.items()}
     for f in template.fields:
         value, source = values[f.id], primary.get(f.id, ("", ""))[1]
-        grounded = bool(value.strip()) and page.grounded(value)
+        items = label_rules.items(template, f.id, value)  # a list (every HS code) is on the page when each item is
+        grounded = bool(value.strip()) and all(page.grounded(i) for i in items)
         # Same value: the scorer's comparison, or the same after normalising formatting for this kind of value (validators.comparable).
         compare_as = getattr(f, "compare_as", "text")
         kind = validators.comparison_kind(getattr(f, "validator", None), compare_as)
@@ -157,7 +163,10 @@ def tier_fields(
             agreed = False
         else:
             agreed = None
-        association = layout.associate(f.id, value, (boxes or {}).get(f.id)) if layout is not None and value.strip() else None
+        association = None
+        if layout is not None and value.strip():
+            found = [layout.associate(f.id, i, (boxes or {}).get(f.id)) for i in items]
+            association = next((a for a in found if not a.confirmed), found[0])
         if (config.TEMPLATE_BOX_ASSOCIATION and in_box and scan.anchors_passed and scan.aligned and f.id not in scan.registered
                 and (association is None or (not association.confirmed and association.reason in TEMPLATE_BOX_MAY_REPLACE))):
             association = Association("confirmed", None, label="template box", label_box=list(region.drawn_box),
@@ -180,6 +189,8 @@ def tier_fields(
         if f.id in taken:  # the primary engine read something else, so the readers disagree whoever else gave this value
             agreed, tier, engines = False, "review", [taken[f.id], *(n for n in same if n != taken[f.id])]
             reasons = [*dict.fromkeys([*rules, "second_reader_used"])]
+        if f.id in completed and tier == "auto":  # put together from another field's text: no reader gave this value for this field
+            tier, reasons = "spot_check", ["completed_by_label_rule"]
         if text_wins is not None:
             value, tier = text_wins, "review"
             grounded = page.grounded(value)

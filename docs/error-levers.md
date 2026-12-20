@@ -61,3 +61,24 @@ Fixed by formatting: `accounting_information`, `shipper_name` (digital). Fixed b
 **Limits.** The levers were chosen on these same 8 documents, so confirm them on others.
 
 **Switches:** both default to `0` in app/config.py, `.env.example` and `deploy/`. Measuring scripts: `--template-config C` is B with the levers on.
+
+## 3. Label rules (`LABEL_RULES`, [label-rules.md](label-rules.md))
+
+The rules make 13 of the 264 DEV label rows out of date: all 8 `nature_of_goods`, 4 `hs_code` and 1 `first_carrier_code`. Labels come from
+people, so they were **not** changed; `data/eval_real/dev/relabel_label_rules.csv` (local) lists the rows to read again. Until then only
+the other 251 rows can be scored. With `air_waybill_acn`:
+
+| 251 rows whose label is still valid | right | auto | wrong at auto |
+|---|---|---|---|
+| configuration B | 227 | 97 | 0 |
+| configuration C (B, both levers and the label rules) | **233** | **99** | 0 |
+
+On their own the rules fix `flight_date` and `accounting_information` (scan) and break no row whose label is still valid.
+
+Against the outdated labels that run showed 1 wrong at auto: a three-code `hs_code` list, where the old label holds only the first code. The
+list had been put together from the goods text, so such a list is now never `auto` (`completed_by_label_rule`). The table was measured
+before that cap and before text-layer pages complete the list from the printed goods text; neither touches the 251 rows.
+
+**Cost:** `nature_of_goods` on the digital pages goes from auto to review, because the saved engine reads were made with the old question and
+hold only the description. The new question (`DocumentType.output_rules`) has **not been measured**: that needs a GPU run. On scans the whole
+goods text depends on it.

@@ -118,7 +118,7 @@ def reader_fields(template: Optional[TemplateOut], base: Optional[TemplateOut] =
     base = base if base is not None else base_template(template)
     doc_type = document_type_of(template if template is not None else base)
     source = base.fields if base is not None else [_TypeField(fid, s) for fid, s in doc_type.fields.items()]
-    reader = page_reader.reader_fields(source, doc_type)
+    reader = page_reader.reader_fields(source, doc_type, label_rules=config.LABEL_RULES)
     schema = template if template is not None else base
     if not reader.ids or schema is None or not set(reader.ids) <= {f.id for f in schema.fields}:
         return None

@@ -52,9 +52,13 @@ def test_the_option_defaults_to_a():
     assert parser.parse_args(["--template-config", "B"]).template_config == "B"
 
 
-def test_c_is_b_with_every_lever_on():
+def test_c_keeps_the_verified_goods_contract_even_if_the_environment_opts_in(monkeypatch):
+    monkeypatch.setenv("EXPAND_GOODS_CELL", "1")
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", True)
     b, c = ts.CONFIGS["B"], ts.CONFIGS["C"]
     levers = {k for k in ts.KEYS if b[k] != c[k]}
-    assert levers == {k for k in ts.KEYS if not k.startswith("TEMPLATE_")} and all((b[k], c[k]) == ("0", "1") for k in levers)
+    assert levers == {"LABEL_RULES", "TEXT_LAYER_FORMATTING", "SECOND_READER_FALLBACK"}
+    assert all((b[k], c[k]) == ("0", "1") for k in levers)
     ts.apply("C")
+    assert not config.EXPAND_GOODS_CELL
     assert all(getattr(config, k) is True for k in levers)

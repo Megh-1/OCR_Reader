@@ -360,10 +360,10 @@ TEXT_LAYER_FORMATTING: bool = os.environ.get("TEXT_LAYER_FORMATTING", "0") == "1
 # SECOND_READER_FALLBACK: when the primary engine's value fails the field's own rule (format, check digit, validator type or a check on that
 # field alone) and another page engine's value passes it, that value is kept instead - always for review, since the readers disagree.
 SECOND_READER_FALLBACK: bool = os.environ.get("SECOND_READER_FALLBACK", "0") == "1"
-# LABEL_RULES: the output follows docs/label-rules.md (app/modules/label_rules.py): all the text of the goods cell, every HS code, the first leg's
-# flight, the carrier's 2-character code, straight quotes and single spaces; and the page engines are asked for that. Off until the DEV
-# labels follow the same rules.
+# Flight, carrier and typography rules. Whole-cell output changes the meaning of two
+# fields and requires a separate opt-in and matching labels (docs/label-rules.md).
 LABEL_RULES: bool = os.environ.get("LABEL_RULES", "0") == "1"
+EXPAND_GOODS_CELL: bool = os.environ.get("EXPAND_GOODS_CELL", "0") == "1"
 # A page of a batch uploaded with a chosen template (type_hint) that fails that template's anchors is always marked "no_match" (Results,
 # "set aside"). In page_first mode the page engines read it as any unmatched page. When they cannot (page mode off, no engine answered) it is
 # refused without TEMPLATE_HINT_FALLBACK; with it (the default, configuration B) it is identified again as if no template had been chosen

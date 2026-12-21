@@ -1,8 +1,12 @@
 # Label rules
 
-What a field holds when the form prints more than one thing that could be meant. Decided by the project owner on 2026-12-20. They apply
-to the **labels** (what a person writes down when reading the page) and to the **output** (what the app returns), so the two can be
-compared.
+Configuration C retains the B_ACN goods contract. Read the description separately from the tariff code and invoice reference.
+Read a single HS code. Do not silently reduce an unexpected list to one code. Keep ACN seeded alongside the original templates
+when comparing B_ACN and C.
+
+The first two rows below describe a separate experimental output contract. To measure it, enable both
+`LABEL_RULES=1` and `EXPAND_GOODS_CELL=1` with explicit environment settings. Use separately adjudicated labels
+before making accuracy claims for that contract. Preserve the original labels and scorer.
 
 | Field | Rule | Example (made up) |
 |---|---|---|
@@ -15,7 +19,7 @@ compared.
 Notes:
 
 * `carrier` (the airline that issued the waybill) stays the printed **name**; the 2-character rule is for `first_carrier_code`.
-* `hs_code` and `invoice_reference` keep their own fields, although their text is now also part of `nature_of_goods`.
+* `hs_code` and `invoice_reference` keep their own fields, although expanded output also repeats their text in `nature_of_goods`.
 * A code printed twice is written once.
 
 **Open question.** Some forms print the first leg's flight in the "By first carrier" cell and the later legs under "Flight/Date". The app
@@ -24,15 +28,18 @@ DEV document depends on it.
 
 ## In the app
 
-`LABEL_RULES=1` (app/config.py; off by default) makes the output follow the table:
+`LABEL_RULES=1` enables the flight, carrier and typography rules. A, B and C explicitly disable cell expansion.
+The document type defines which output rules require expansion. Prompts, template reads, validation and tiering
+all use the same active rules. A reader can only contribute values it read.
 
-* Every reader's values go through `app/modules/label_rules.py` before they are compared. The rules only select, order or join what a
-  reader copied off the page. An airline name that is not in the module's list stays as it was read.
-* A tariff-code list that a rule completed from the goods text is never `auto` (`completed_by_label_rule`): no reader gave that list for the
-  field. Once the page engines are asked for every code, their own lists can agree and be approved as usual.
-* Each code of a list is checked against the field's rules, and looked for on the page, on its own.
-* The template reader returns the whole goods cell. On text-layer pages these are the printed characters.
-* The page engines are asked for these fields in the rules' words (`DocumentType.output_rules`, app/schemas/document_types.py). The other
-  fields' wording does not change.
+With label rules enabled and expansion off, multiple distinct marked codes on the page require a human
+choice even when both readers give one code. Repeated mentions of the same code do not count twice.
+A description that still contains a marked tariff code, repeated number labels or a dated number reference also needs review.
+The reviewer sees the original proposal and decides where the multiline description ends.
+These checks can only use
+markers visible in the available text layer or OCR.
 
-Which rule belongs to which field is a setting of the document type, so an invoice can have its own.
+In expanded mode the template returns the full goods cell. Check and ground each code individually.
+A list completed from goods text cannot be automatic (`completed_by_label_rule`). Even unanimous direct
+readings of either expanded field require a person (`expanded_cell_requires_review` when otherwise eligible).
+Disagreement and validation failures keep their stricter review outcomes.

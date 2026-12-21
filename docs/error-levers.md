@@ -62,7 +62,17 @@ Fixed by formatting: `accounting_information`, `shipper_name` (digital). Fixed b
 
 **Switches:** both default to `0` in app/config.py, `.env.example` and `deploy/`. Measuring scripts: `--template-config C` is B with the levers on.
 
-## 3. Label rules (`LABEL_RULES`, [label-rules.md](label-rules.md))
+## 3. Verified DEV comparison and the goods contract
+
+At eae5dc8 the full GPU run recorded 233/264 correct with 0 wrong out of 98 automatic decisions for B_ACN.
+Old C scored 230/264 with 2 wrong out of 97, both HS codes. Each alternative second reader also approved
+three incorrect goods descriptions. All eight verified references use a single code and separate goods text.
+These aggregates cannot identify every individual reading error. Current C keeps the original goods definitions.
+See [label rules](label-rules.md) and rerun on the same verified DEV split.
+
+### Historical local replay before the verified comparison
+
+The following notes reflect the proposed expanded contract and earlier local labels only.
 
 The rules make 13 of the 264 DEV label rows out of date: all 8 `nature_of_goods`, 4 `hs_code` and 1 `first_carrier_code`. Labels come from
 people, so they were **not** changed; `data/eval_real/dev/relabel_label_rules.csv` (local) lists the rows to read again. Until then only

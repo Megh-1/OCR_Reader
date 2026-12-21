@@ -70,6 +70,7 @@ class OutputRule:
 
     name: Literal["all_text", "hs_codes", "first_flight", "airline_code"]  # app/modules/label_rules.py
     reader: str
+    expanded_cell: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,9 +173,9 @@ AIR_WAYBILL = DocumentType(
     fields=_AWB_FIELDS,
     output_rules={
         "nature_of_goods": OutputRule("all_text", "all the text printed in the 'Nature and Quantity of Goods (incl. Dimensions or Volume)' column below its heading, every "
-                                      "line in order: the description, tariff codes, invoice or job references, dimensions; lines joined by one space"),
+                                      "line in order: the description, tariff codes, invoice or job references, dimensions; lines joined by one space", expanded_cell=True),
         "hs_code": OutputRule("hs_codes", "every harmonised-system tariff code printed in the goods column, in printed order, separated by a comma and a space; digits and "
-                              "dots only, without the words HS CODE; empty when none is written"),
+                              "dots only, without the words HS CODE; empty when none is written", expanded_cell=True),
         "flight_date": OutputRule("first_flight", "the first leg only: the first flight in the 'Flight/Date' cell with its date, as printed; when several flights are listed, "
                                   "give only the first"),
         "first_carrier_code": OutputRule("airline_code", "the first carrier in the routing row's 'By first carrier' column, as printed: its 2-character airline code, or the "

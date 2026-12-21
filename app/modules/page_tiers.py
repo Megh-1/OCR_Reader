@@ -107,6 +107,7 @@ def tier_fields(
             kind = validators.comparison_kind(getattr(f, "validator", None), getattr(f, "compare_as", "text"))
             if box_text[f.id] and box_text[f.id] != values[f.id] and f.id not in box_fails and validators.same_after_normalising(kind, box_text[f.id], values[f.id]):
                 values[f.id] = box_text[f.id]
+    contract_review = label_rules.review_reasons(template, values, page.layer or page.ocr)
     summary = _validate(template, values)
     rule_findings = {fid: list(r.reasons) for fid, r in summary.flagged.items()}
     if taken:  # a value taken from the second reader clears no finding on another field, and its passing a check confirms no other field
@@ -191,6 +192,9 @@ def tier_fields(
             reasons = [*dict.fromkeys([*rules, "second_reader_used"])]
         if f.id in completed and tier == "auto":  # put together from another field's text: no reader gave this value for this field
             tier, reasons = "spot_check", ["completed_by_label_rule"]
+        if f.id in contract_review and tier == "auto":
+            # Even unanimous readers may answer a different question from the approved labels.
+            tier, reasons = "spot_check", [contract_review[f.id]]
         if text_wins is not None:
             value, tier = text_wins, "review"
             grounded = page.grounded(value)

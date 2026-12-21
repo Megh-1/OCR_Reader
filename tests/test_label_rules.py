@@ -12,13 +12,14 @@ from app.modules.page_tiers import tier_fields
 from app.modules.validation import validate_fields
 from app.modules.field_extraction import FieldExtractionResult
 from scripts.seed_templates import AIR_WAYBILL
-from scripts.waybill_forms import AIR_WAYBILL_BKK
+from scripts.waybill_forms import AIR_WAYBILL_ACN, AIR_WAYBILL_BKK
 from tests.layout_fixtures import form, page_string
 
 
 @pytest.fixture()
 def on(monkeypatch):
     monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", True)
 
 
 @pytest.mark.parametrize("value, goods, expected", [
@@ -59,6 +60,56 @@ def test_quotes_are_straight_spaces_single_and_every_other_character_is_kept(on)
 def test_off_nothing_changes():
     values = {"hs_code": "1234.56 7890.12", "accounting_information": "\u201cA  B\u201d", "first_carrier_code": "EMIRATES"}
     assert lr.apply(AIR_WAYBILL, values) == values and lr.items(AIR_WAYBILL, "hs_code", "123456, 789012") == ["123456, 789012"]
+
+
+@pytest.mark.parametrize("matched", [False, True])
+@pytest.mark.parametrize("sharper", [False, True])
+def test_verified_contract_in_prompts_and_reader_values(monkeypatch, matched, sharper):
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", False)
+    reader = page_pipeline.reader_fields(AIR_WAYBILL_ACN if matched else None, AIR_WAYBILL)
+    prompt = pr.build_prompt(reader=reader, sharper=sharper)
+    assert "without a tariff code" in prompt and "every harmonised-system" not in prompt
+    assert "the first leg only" in prompt
+    primary = {"hs_code": "123456", "nature_of_goods": "PARTS HS CODE 789012", "first_carrier_code": "EMIRATES"}
+    out, completed = lr.complete(AIR_WAYBILL, primary, {"nature_of_goods": "HS CODE 123456 HS CODE 789012"})
+    assert out["hs_code"] == "123456" and not completed and out["first_carrier_code"] == "EK"
+    assert lr.apply(AIR_WAYBILL, {"hs_code": "", "nature_of_goods": primary["nature_of_goods"]})["hs_code"] == ""
+    assert lr.items(AIR_WAYBILL, "hs_code", "123456, 789012") == ["123456, 789012"]
+
+
+def test_expansion_requires_both_switches(monkeypatch):
+    monkeypatch.setattr(config, "LABEL_RULES", False)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", True)
+    assert lr.rules_of(AIR_WAYBILL) == {}
+    prompt = pr.build_prompt(reader=page_pipeline.reader_fields(None, AIR_WAYBILL))
+    assert "without a tariff code" in prompt
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_unanimous_goods_description_review_depends_on_contract(monkeypatch, expanded):
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", expanded)
+    words = form()
+    v = {"nature_of_goods": "SPARE PARTS"}
+    result = tier_fields(AIR_WAYBILL, {k: (x, x) for k, x in v.items()}, "a", {"b": v},
+                         PageText(layer=page_string(words), ocr=""), PageLayout(words, AIR_WAYBILL.fields))["nature_of_goods"]
+    assert result.agreed and result.grounded
+    assert result.tier == ("spot_check" if expanded else "auto")
+    assert ("expanded_cell_requires_review" in result.reasons) == expanded
+
+
+@pytest.mark.parametrize("assign", ["crop", "grow_digital"])
+@pytest.mark.parametrize("template,x,y", [(AIR_WAYBILL_ACN, .71, .515), (AIR_WAYBILL_BKK, .71, .420)])
+def test_verified_contract_preserves_description_and_single_code(monkeypatch, assign, template, x, y):
+    monkeypatch.setattr(config, "TEMPLATE_ASSIGN", assign)
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", False)
+    monkeypatch.setattr(field_extraction, "get_template_version", lambda *a: template)
+    layer = _cell(template, ["PARTS", "HS CODE 123456", "HS CODE 789012", "INV AB123"], x, y)
+    out = extract_fields_from_text_layer("t", 1, layer)
+    assert out["nature_of_goods"].raw_text == "PARTS"
+    assert out["hs_code"].raw_text == "123456"
 
 
 def _cell(template, lines, x, y0, step=0.0105):
@@ -137,12 +188,58 @@ def test_a_list_put_together_by_a_rule_is_never_auto(on):
     assert t.value == "1234.56, 7890.12" and t.agreed and t.tier != "auto"
 
 
-def test_a_list_the_reader_gave_itself_can_be_approved(on):
+def test_a_list_the_readers_gave_themselves_still_needs_review(on):
     from tests.layout_fixtures import line
     words = form() + line("HS CODE 1234.56", 0.76, 0.520) + line("HS CODE 7890.12", 0.76, 0.540)
     v = {"hs_code": "1234.56, 7890.12"}
     t = tier_fields(AIR_WAYBILL, {k: (x, x) for k, x in v.items()}, "a", {"b": v}, PageText(layer=page_string(words), ocr=""), PageLayout(words, AIR_WAYBILL.fields))["hs_code"]
     assert "completed_by_label_rule" not in t.reasons and t.grounded and t.agreed
+    assert t.tier == "spot_check" and t.reasons == ["expanded_cell_requires_review"]
+
+
+@pytest.mark.parametrize("scan", [True, False])
+@pytest.mark.parametrize("other,expected", [("7890.12", "spot_check"), ("123456", "auto")])
+def test_single_code_contract_checks_for_multiple_possible_codes(monkeypatch, scan, other, expected):
+    from tests.layout_fixtures import line
+
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", False)
+    words = form() + line("HS CODE 1234.56", 0.76, 0.520) + line("H.S. CODE " + other, 0.76, 0.540)
+    text = page_string(words)
+    page = PageText(layer="" if scan else text, ocr=text if scan else "")
+    t = tier_fields(AIR_WAYBILL, {"hs_code": ("1234.56", "1234.56")}, "a", {"b": {"hs_code": "1234.56"}},
+                    page, PageLayout(words, AIR_WAYBILL.fields))["hs_code"]
+    assert t.tier == expected and t.agreed and t.grounded
+    assert ("multiple_marked_codes" in t.reasons) == (expected == "spot_check")
+
+
+def test_dated_reference_needs_review_without_truncating_product_descriptions(monkeypatch):
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", False)
+    values = {"nature_of_goods": "PARTS FOR PUMPS\nEXPORT NO. 123 DT. 01/02/24"}
+    assert lr.review_reasons(AIR_WAYBILL, values, "") == {"nature_of_goods": "description_contains_reference"}
+    assert lr.apply(AIR_WAYBILL, values)["nature_of_goods"] == "PARTS FOR PUMPS EXPORT NO. 123 DT. 01/02/24"
+    assert not lr.review_reasons(AIR_WAYBILL, {"nature_of_goods": "PUMP MODEL NO. 123"}, "")
+    assert lr.review_reasons(AIR_WAYBILL, {"nature_of_goods": "PARTS REF NO. 123 BOOKING NO. 456"}, "")
+    monkeypatch.setattr(config, "LABEL_RULES", False)
+    assert not lr.review_reasons(AIR_WAYBILL, values, "")
+
+
+def test_description_with_embedded_code_is_held_and_unexpected_list_is_invalid(monkeypatch):
+    from app.modules.field_grounding import Association
+
+    # Isolate the contract check even when the location check passes.
+    monkeypatch.setattr(PageLayout, "associate", lambda *args: Association("confirmed"))
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    monkeypatch.setattr(config, "EXPAND_GOODS_CELL", False)
+    goods = "PARTS HS CODE 123456"
+    words = form({"nature_of_goods": (goods, 0.76, 0.470)})
+    v = {"nature_of_goods": goods, "hs_code": "123456, 789012"}
+    tiers = tier_fields(AIR_WAYBILL, {k: (x, x) for k, x in v.items()}, "a", {"b": v},
+                        PageText(layer=page_string(words), ocr=""), PageLayout(words, AIR_WAYBILL.fields))
+    assert tiers["nature_of_goods"].reasons == ["description_contains_tariff_code"]
+    assert tiers["nature_of_goods"].tier == "spot_check"
+    assert tiers["hs_code"].tier == "review" and "hs_code_invalid" in tiers["hs_code"].reasons
 
 
 def test_the_printed_goods_text_completes_the_list_on_a_text_layer_page(on):

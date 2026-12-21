@@ -27,6 +27,7 @@ _QUOTES = str.maketrans({"\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": 
 _HS = r"\d{4}(?:\.?\d{2}){1,3}"  # 6, 8 or 10 digits, dots optional between the pairs
 _MARKED_HS = re.compile(rf"H\.?\s?S\.?[\s-]*CODE\s*(?:NO\.?)?\s*[:.]?\s*({_HS})(?![\d.]*\d)", re.I)
 _HS_WORDS = re.compile(r"H\.?\s?S\.?[\s-]*CODE\s*(?:NO\.?)?\s*[:.]?\s*", re.I)
+_REFERENCE_BLOCK = re.compile(r"\bNO\..*?(?:\bNO\.|\bDT[.:]|\bDATE\b)", re.I | re.S)
 _DESIGNATOR = r"(?:[A-Z][A-Z0-9]|[0-9][A-Z])"
 _FLIGHT = re.compile(rf"(?<![A-Z0-9/]){_DESIGNATOR}\s?\d{{2,4}}[A-Z]?(?![A-Z0-9])", re.I)
 # Airline names as waybills print them -> IATA designator. Public codes; add names as documents need them.
@@ -40,12 +41,43 @@ AIRLINE_CODES = {
 SEPARATOR = ", "
 
 
+def active_rules(document_type: document_types.DocumentType) -> Mapping[str, document_types.OutputRule]:
+    """Use the same field definitions in prompts, template reads, comparison and validation."""
+    return {fid: rule for fid, rule in document_type.output_rules.items()
+            if not rule.expanded_cell or config.EXPAND_GOODS_CELL}
+
+
 def rules_of(template) -> Mapping[str, document_types.OutputRule]:
     """{field id: rule} for the template's document type; empty when LABEL_RULES is off."""
     if not config.LABEL_RULES:
         return {}
     hints = getattr(template, "hints", None)
-    return document_types.get(hints.base_schema if hints is not None else None).output_rules
+    return active_rules(document_types.get(hints.base_schema if hints is not None else None))
+
+
+def review_reasons(template, values: Mapping[str, str], page_text: str) -> dict[str, str]:
+    """Agreement alone cannot resolve two possible output contracts or a choice between codes."""
+    if not config.LABEL_RULES:
+        return {}
+    hints = getattr(template, "hints", None)
+    rules = document_types.get(hints.base_schema if hints is not None else None).output_rules
+    reasons = {}
+    for fid, rule in rules.items():
+        if not rule.expanded_cell or fid not in values:
+            continue
+        if config.EXPAND_GOODS_CELL:
+            reasons[fid] = "expanded_cell_requires_review"
+        elif rule.name == "hs_codes":
+            # Repeated mentions of the same printed code do not create a choice.
+            marked = {code.replace(".", "") for code in _MARKED_HS.findall(page_text)}
+            if len(marked) > 1:
+                reasons[fid] = "multiple_marked_codes"
+        elif rule.name == "all_text" and _MARKED_HS.search(values[fid]):
+            reasons[fid] = "description_contains_tariff_code"
+        elif rule.name == "all_text" and _REFERENCE_BLOCK.search(values[fid]):
+            # A numbered reference can follow a multiline description. Do not guess the cut point.
+            reasons[fid] = "description_contains_reference"
+    return reasons
 
 
 def tidy(text: str) -> str:

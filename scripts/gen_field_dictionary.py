@@ -4,14 +4,16 @@ Generate docs/field-dictionary.md: one row per air waybill field id, built from 
 
     python scripts/gen_field_dictionary.py                      # write docs/field-dictionary.md
     python scripts/gen_field_dictionary.py --check              # exit 1 when the file on disk differs from what would be written
-    python scripts/gen_field_dictionary.py --label-rules-ref origin/fix/doc10-boxes-levers-label-rules
+    python scripts/gen_field_dictionary.py --label-rules-ref <git ref>   # default: f512baa, PR #17's head
 
 Sources:
   * app/schemas/document_types.py   printed label, aliases, risk, compare_as, free text (the document type's per-field settings)
   * scripts/seed_templates.py       data type, format rule, named validator, check digit, cross-field checks, derived/optional fields
   * docs/label-rules.md             the label rules. Read from the working tree when the file is there; otherwise from --label-rules-ref (a
-                                    git ref, by default the PR branch that introduced them). With neither, the label-rule column says
-                                    "none recorded" and the file says so at the top.
+                                    git ref, by default PR #17's head). With neither, the label-rule column says "none recorded" and the
+                                    file says so at the top. The goods fields have two contracts there: by default nature_of_goods is the
+                                    description only and hs_code a single code; the whole goods cell and every code are experimental
+                                    (EXPAND_GOODS_CELL=1). Both are taken from that file; the script stops when its structure changes.
 
 Every example is invented, and the script refuses to write a dictionary whose example fails the field's own format rule, named validator or
 check digit. Airport and airline codes in the examples are public vocabulary; the shipment around them is made up.
@@ -33,7 +35,9 @@ from app.schemas import document_types  # noqa: E402
 from scripts import seed_templates  # noqa: E402
 
 OUT = ROOT / "docs" / "field-dictionary.md"
-DEFAULT_LABEL_RULES_REF = "origin/fix/doc10-boxes-levers-label-rules"
+# PR #17's head, pinned by commit so the dictionary does not change when the branch moves. Pass another ref to read newer rules.
+DEFAULT_LABEL_RULES_REF = "f512baae05c368fe128468eea27314c11ac70043"
+GOODS_FIELDS = ("nature_of_goods", "hs_code")  # the two fields with a default contract and an experimental (EXPAND_GOODS_CELL=1) one
 LABEL_RULES_PATH = "docs/label-rules.md"
 
 # One invented example per field id. Nothing here is taken from a document.
@@ -62,7 +66,7 @@ EXAMPLES: dict[str, str] = {
     "chargeable_weight": "350.0",
     "rate_charge": "2.50",
     "total_charge": "875.00",
-    "nature_of_goods": "WIDGETS HS CODE 1234.56 DIMS 10x20x30/12",
+    "nature_of_goods": "WIDGETS",  # description only; the experimental whole-cell example comes from the label rules
     "hs_code": "1234.56",
     "invoice_reference": "INV 000123",
     "prepaid_weight_charge": "875.00",
@@ -110,6 +114,42 @@ def parse_label_rules(text: str | None) -> tuple[dict[str, str], str, str]:
     return per_field, general, open_question
 
 
+def _sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+", " ".join(text.split()))
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text)]
+
+
+def parse_goods_contract(text: str | None) -> dict | None:
+    """The two contracts of nature_of_goods and hs_code, as written in docs/label-rules.md: the default ones (in its introduction), the experimental
+    ones (rows of its table, switched on by EXPAND_GOODS_CELL=1) and the two paragraphs on how the app treats them. None for a file that predates
+    EXPAND_GOODS_CELL. A file that mentions it but no longer has this structure stops the script: the dictionary must not state a stale rule."""
+    if not text or "EXPAND_GOODS_CELL" not in text:
+        return None
+    lines = text.splitlines()
+    first_row = next((i for i, line in enumerate(lines) if line.lstrip().startswith("|")), len(lines))
+    sentences = _sentences("\n".join(lines[:first_row]))
+    description = next((x for x in sentences if "description separately" in x), "")
+    single = next((i for i, x in enumerate(sentences) if "single HS code" in x), None)
+    hs = ""
+    if single is not None:
+        hs = sentences[single] + (" " + sentences[single + 1] if single + 1 < len(sentences) and sentences[single + 1].startswith("Do not silently") else "")
+    rows: dict[str, tuple[str, str]] = {}
+    for line in lines[first_row:]:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.lstrip().startswith("|") else []
+        if len(cells) >= 3 and cells[0].strip("`") in GOODS_FIELDS:
+            rows[cells[0].strip("`")] = (cells[1], cells[2].strip("`"))
+    paragraphs = _paragraphs(text)
+    expansion_off = next((p for p in paragraphs if p.startswith("With label rules enabled and expansion off")), "")
+    expanded = next((p for p in paragraphs if p.startswith("In expanded mode")), "")
+    if not (description and hs and set(rows) == set(GOODS_FIELDS) and expansion_off and expanded and "EXPAND_GOODS_CELL=1" in text and "experimental" in text.lower()):
+        raise SystemExit(f"{LABEL_RULES_PATH} mentions EXPAND_GOODS_CELL but no longer has the goods contract this script reads (the default rules in the introduction, "
+                         "the two experimental rows, the 'expansion off' and 'expanded mode' paragraphs). Update scripts/gen_field_dictionary.py with it.")
+    return {"default": {"nature_of_goods": description, "hs_code": hs}, "experimental": rows, "expansion_off": expansion_off, "expanded": expanded}
+
+
 def esc(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
@@ -144,6 +184,27 @@ def example_problems(field, value: str) -> list[str]:
     return problems
 
 
+def goods_section(goods: dict) -> list[str]:
+    exp = goods["experimental"]
+    return [
+        "## Goods fields: default and experimental contract",
+        "",
+        "`nature_of_goods` and `hs_code` have two contracts. **By default `nature_of_goods` is the description only and `hs_code` is a single code.** "
+        "The whole goods cell and every code are experimental: they are produced only with `EXPAND_GOODS_CELL=1` (together with `LABEL_RULES=1`) and are for "
+        "measurement, not for the export. Both contracts are quoted from `docs/label-rules.md`.",
+        "",
+        "| Field | Default contract | Experimental contract (`EXPAND_GOODS_CELL=1`) |",
+        "|---|---|---|",
+        *[f"| `{fid}` | {esc(goods['default'][fid])} | {esc(exp[fid][0])} (example `{esc(exp[fid][1])}`) |" for fid in GOODS_FIELDS],
+        "",
+        "How the app treats them (label-rules.md):",
+        "",
+        f"* Default: {goods['expansion_off']}",
+        f"* Experimental: {goods['expanded']}",
+        "",
+    ]
+
+
 def build(label_rules_ref: str | None = DEFAULT_LABEL_RULES_REF) -> str:
     awb = document_types.AIR_WAYBILL
     template = seed_templates.AIR_WAYBILL
@@ -166,6 +227,11 @@ def build(label_rules_ref: str | None = DEFAULT_LABEL_RULES_REF) -> str:
 
     text, source = read_label_rules(label_rules_ref)
     rules, general_rule, open_question = parse_label_rules(text)
+    goods = parse_goods_contract(text)
+    if goods:  # the table rows of the two goods fields are the experimental contract; the default one is in the introduction
+        for fid in GOODS_FIELDS:
+            rule, example = goods["experimental"][fid]
+            rules[fid] = (f"**Default:** {goods['default'][fid]} **Experimental (`EXPAND_GOODS_CELL=1`):** {rule}. Experimental example: `{example}`")
 
     rows = []
     for fid in ids:
@@ -208,8 +274,12 @@ def build(label_rules_ref: str | None = DEFAULT_LABEL_RULES_REF) -> str:
         "the value is not converted. Decide whether the export should carry an ISO date as well.",
         "**Risk levels.** The `critical` / `standard` / `free_text` setting of each field decides whether a validator is needed before `auto`. The client "
         "should confirm the list, for instance whether the agent's IATA code and the executed date are really `standard`.",
-        "**Tariff codes twice.** `hs_code` and `invoice_reference` are separate fields although the label rules also put their text into "
-        "`nature_of_goods`. Decide whether the export keeps both.",
+        "**Goods: one description and one code, or the whole cell and every code?** By default `nature_of_goods` is the description only and `hs_code` is "
+        "a single code (a page with several different marked codes goes to a person, who chooses). The whole goods cell in `nature_of_goods` (description, "
+        "tariff codes, invoice and job references, dimensions) and every code in `hs_code` exist only as an experiment (`EXPAND_GOODS_CELL=1`): every "
+        "reading of it needs a person, and it needs its own adjudicated labels before any accuracy claim. The client has to say which contract the export "
+        "holds, and, if it is the whole cell, whether `hs_code` and `invoice_reference` stay as separate fields next to a `nature_of_goods` that repeats "
+        "their text.",
     ]
 
     lines = [
@@ -238,6 +308,7 @@ def build(label_rules_ref: str | None = DEFAULT_LABEL_RULES_REF) -> str:
         "* **Blank allowed**: whether an empty value can ever be accepted without a person. Today it cannot, except where the table says so.",
         "",
         *(["Rule for every field: " + general_rule, ""] if general_rule else []),
+        *(goods_section(goods) if goods else []),
         "## The three statuses of a field",
         "",
         "A field on a document is in exactly one of these. They need to stay apart in the labels, the review screen and the export.",

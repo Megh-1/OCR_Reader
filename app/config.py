@@ -353,6 +353,17 @@ GROW_MAX_LINES: int = int(os.environ.get("GROW_MAX_LINES", "6"))
 # was not read through a registration shift. Both on by default (configuration B, docs/template-ab-benchmark.md); "0" turns each off.
 TEMPLATE_COMBINE: bool = os.environ.get("TEMPLATE_COMBINE", "1") == "1"
 TEMPLATE_BOX_ASSOCIATION: bool = os.environ.get("TEMPLATE_BOX_ASSOCIATION", "1") == "1"
+# Which reader's characters are kept (app/modules/page_tiers.py, docs/error-levers.md). Both off until decided.
+# TEXT_LAYER_FORMATTING: on a text-layer page, when the template's box text and the engine's value are the same value apart from formatting
+# (validators.same_after_normalising), the printed characters of the text layer are the value. A real difference is not touched here.
+TEXT_LAYER_FORMATTING: bool = os.environ.get("TEXT_LAYER_FORMATTING", "0") == "1"
+# SECOND_READER_FALLBACK: when the primary engine's value fails the field's own rule (format, check digit, validator type or a check on that
+# field alone) and another page engine's value passes it, that value is kept instead - always for review, since the readers disagree.
+SECOND_READER_FALLBACK: bool = os.environ.get("SECOND_READER_FALLBACK", "0") == "1"
+# Flight, carrier and typography rules. Whole-cell output changes the meaning of two
+# fields and requires a separate opt-in and matching labels (docs/label-rules.md).
+LABEL_RULES: bool = os.environ.get("LABEL_RULES", "0") == "1"
+EXPAND_GOODS_CELL: bool = os.environ.get("EXPAND_GOODS_CELL", "0") == "1"
 # A page of a batch uploaded with a chosen template (type_hint) that fails that template's anchors is always marked "no_match" (Results,
 # "set aside"). In page_first mode the page engines read it as any unmatched page. When they cannot (page mode off, no engine answered) it is
 # refused without TEMPLATE_HINT_FALLBACK; with it (the default, configuration B) it is identified again as if no template had been chosen

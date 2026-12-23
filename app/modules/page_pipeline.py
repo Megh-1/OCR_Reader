@@ -118,7 +118,7 @@ def reader_fields(template: Optional[TemplateOut], base: Optional[TemplateOut] =
     base = base if base is not None else base_template(template)
     doc_type = document_type_of(template if template is not None else base)
     source = base.fields if base is not None else [_TypeField(fid, s) for fid, s in doc_type.fields.items()]
-    reader = page_reader.reader_fields(source, doc_type)
+    reader = page_reader.reader_fields(source, doc_type, label_rules=config.LABEL_RULES)
     schema = template if template is not None else base
     if not reader.ids or schema is None or not set(reader.ids) <= {f.id for f in schema.fields}:
         return None
@@ -226,7 +226,8 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     if layout is not None:  # headings OCR missed are looked for again around the primary reader's values, on the same image
         layout = reread_headings(layout, {fid: f.value for fid, f in primary.fields.items()}, source)
     tiers = tier_fields(schema, {fid: (f.value, f.source_text) for fid, f in primary.fields.items()}, primary.engine, others, page, layout, boxes,
-                        scan=crop.scan if crop else None, template_reader=f"template_{crop.reader}" if crop else None)
+                        scan=crop.scan if crop else None, template_reader=f"template_{crop.reader}" if crop else None,
+                        page_engines=[r.engine for r in reads[1:]])
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,
         engines_used=[r.engine for r in reads], crop_fields=crop.fields if crop else None,

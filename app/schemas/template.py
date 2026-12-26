@@ -355,6 +355,10 @@ class TemplateIn(BaseModel):
     @model_validator(mode="after")
     def _checks_refer_to_real_fields(self) -> "TemplateIn":
         known = {f.id for f in self.fields}
+        if len(known) != len(self.fields):
+            raise ValueError("duplicate field id")
+        if any(not fid.strip() for fid in known):
+            raise ValueError("field id cannot be blank")
         seen: set[str] = set()
         problems = []
         if self.hints.min_anchors_matching is not None and self.hints.min_anchors_matching > len(self.anchors):

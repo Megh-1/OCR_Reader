@@ -54,6 +54,7 @@ from app.modules.batch import (
     ensure_queued,
     read_uploads,
     register_uploads,
+    require_template_selection,
 )
 from app.modules.export import build_export, field_status
 from app.schemas.client_api import (
@@ -230,7 +231,8 @@ def _is_key_conflict(exc: IntegrityError) -> bool:
     return isinstance(orig, UniqueViolation) and orig.diag.constraint_name == _KEY_CONSTRAINT
 
 
-@router.post("/awbs", response_model=AwbSubmitResponse, status_code=202)
+@router.post("/awbs", response_model=AwbSubmitResponse, status_code=202,
+             dependencies=[Depends(require_template_selection)])
 def submit_awb(
     response: Response,
     file: UploadFile = File(...),

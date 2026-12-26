@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from redis.exceptions import RedisError
 from rq import Retry, get_current_job
 from rq.job import Job
@@ -86,7 +86,18 @@ def _batch_status(counts: dict[str, int]) -> str:
 # --------------------------------------------------------------------------- submit
 
 
-@router.post("/documents/batch", response_model=BatchSubmitResponse, status_code=202)
+async def require_template_selection(request: Request) -> None:
+    """Scope comes from a saved template. Never silently ignore an ad hoc field list."""
+    form = await request.form()
+    if any(key in form for key in ("fields", "field_ids", "selected_fields")):
+        raise HTTPException(status_code=422, detail={
+            "reason_code": "unsupported_field_list",
+            "message": "Choose the saved template containing the requested fields with type_hint.",
+        })
+
+
+@router.post("/documents/batch", response_model=BatchSubmitResponse, status_code=202,
+             dependencies=[Depends(require_template_selection)])
 def submit_batch(
     files: list[UploadFile] = File(...), type_hint: Optional[str] = Form(None), principal: Principal = Depends(caller),
 ) -> BatchSubmitResponse:

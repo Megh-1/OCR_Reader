@@ -140,7 +140,9 @@ function ResultListItem({ result: r, selected }) {
         </span>
         <span className="flex shrink-0 gap-1">
           {r.set_aside ? (
-            <Badge tone="warning" size="sm" title={`Uploaded as ${r.template_hint?.requested}, but the page did not match that template`}>
+            <Badge tone="warning" size="sm" title={r.template_hint?.layout
+              ? `This page failed the ${r.template_hint.layout} layout check. Choose its saved layout or draw a new sample.`
+              : `Uploaded as ${r.template_hint?.requested}, but the page did not match that template`}>
               Template: no match
             </Badge>
           ) : null}

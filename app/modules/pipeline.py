@@ -39,7 +39,7 @@ from app.modules.vlm_reader.client import ReaderUnavailable
 from app.modules.vlm_reader.engines import load_registry
 from app.modules.review_queue import enqueue_field_review, enqueue_new_template_needed, enqueue_spot_check
 from app.modules.template_store import get_latest_template, get_template_version
-from app.modules.type_identification import identify_document_type
+from app.modules.type_identification import frame_fits, identify_document_type, reference_aspect
 from app.modules.validation import FieldValidationResult, ValidationSummary, demote_auto, demote_fields, has_validator, validate_fields
 from app.schemas.extraction_result import CompiledResult
 from app.schemas.template import TemplateOut
@@ -286,6 +286,26 @@ def prepare_document(
     return pages, metadata, text_layers
 
 
+def _retry_sample_orientation(original: bytes, applied: int, template: TemplateOut):
+    """Sparse samples confuse OSD. Accept only a unique turn verified by the saved anchors."""
+    with Image.open(io.BytesIO(original)) as image:
+        ratio = image.width / image.height
+    match = None
+    for turn in (0, 90, 180, 270):
+        if turn == applied or not frame_fits(template.hints.sample_aspect_ratio, ratio if turn % 180 == 0 else 1 / ratio):
+            continue
+        candidate = page_prep.prepare_page(original, None, anchor_turn=turn)
+        if candidate.turned_cw != turn:
+            continue
+        processed = preprocess_image(candidate.image_bytes, deskew=True)
+        result = identify_document_type(processed.image_bytes, template.template_id, requested=template)
+        if result.confirmed:
+            if match is not None:
+                return None
+            match = candidate, processed, result
+    return match
+
+
 def process_page(
     page_bytes: bytes, page_index: int, type_hint: Optional[str], text_layer: Optional[TextLayer] = None, owner: Optional[str] = None,
     template_version: Optional[int] = None,
@@ -328,6 +348,14 @@ def process_page(
     else:
         identification = identify_document_type(processed.image_bytes, type_hint)
 
+    if type_hint and identification.reason == "no_match" and text_layer is None and config.ORIENTATION_CORRECTION:
+        requested = requested or get_latest_template(type_hint)
+        if requested and requested.hints.sample_layout:
+            recovered = _retry_sample_orientation(original_page, prep.turned_cw, requested)
+            if recovered:
+                prep, processed, identification = recovered
+                page_bytes = prep.image_bytes
+
     # Page-first mode (READER_PAGE_ENGINES set): pretrained page engines read the whole page with no template, and a matching template adds
     # its own read as a second reader. None = not usable for this page (no engine answered, or the page is not an air waybill schema), and the
     # page goes down the ordinary template path below - capped at spot_check when it was meant to be read by the page engines.
@@ -340,7 +368,8 @@ def process_page(
     if type_hint and identification.reason != "unknown_type_hint":
         requested = requested or matched_template or get_latest_template(type_hint)
         if requested and requested.fields and (
-            requested.hints.is_part or len(requested.fields) == 1 or not page_pipeline.reads_page_first(requested)
+            (not identification.confirmed and reference_aspect(requested) is not None)
+            or requested.hints.is_part or len(requested.fields) == 1 or not page_pipeline.reads_page_first(requested)
         ):
             selection = requested
     if (page_pipeline.enabled() and identification.reason != "unknown_type_hint"
@@ -363,6 +392,12 @@ def process_page(
 
     # A chosen template the page does not match is recorded on the result, whichever way the page is then read.
     hint = {"requested": type_hint, "status": "matched" if identification.confirmed else (identification.reason or "no_match")} if type_hint else None
+    if hint and requested and reference_aspect(requested) is not None:
+        hint["layout"] = requested.hints.sample_layout or "full"
+        if not identification.confirmed:
+            scores = identification.per_anchor_scores.get(type_hint)
+            hint["reason"] = "page_shape" if scores == {} else "anchors"
+        log.info("page %d layout=%s status=%s reason=%s", page_index, hint["layout"], hint["status"], hint.get("reason"))
     # The fallback is for a chosen template that exists and that the page does not match. A hint naming no template at all is refused as
     # "unknown_type_hint", whatever the switch: it is a mistake to report, not a page to place.
     if (page_first is None and selection is None and not identification.confirmed and type_hint and config.TEMPLATE_HINT_FALLBACK

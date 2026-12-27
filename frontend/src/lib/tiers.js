@@ -53,7 +53,9 @@ export const REASONS = {
   // page-engine reads (app/modules/page_tiers.py)
   blank: 'Nothing read for this field',
   readers_disagree: 'The readers disagree',
-  template_no_match: 'The chosen layout did not match. Check this field on the page.',
+  template_no_match: 'The chosen layout did not match. Check the source or upload the correct layout. If the field is missing, request the complete page.',
+  missing_source: 'No visible evidence for this field. Request a complete, readable page.',
+  cropped_layout: 'Check this value against the cropped sample before confirming.',
   selected_field: 'Check this selected field before export.',
   not_grounded: 'Not found on the page text',
   single_reader: 'Only one reader answered',

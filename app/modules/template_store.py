@@ -40,7 +40,7 @@ router = APIRouter()
 def _latest_row(session: Session, doc_type: str) -> Optional[TemplateRecord]:
     """The highest-version row for doc_type, or None if it has no rows at all.
 
-    Shared by the write path (_next_version) and the read path
+    Shared by the write path (create_template_version) and the read path
     (get_latest_template) so there is exactly one "what's the latest
     version" query in this module, not two that could quietly drift apart.
     """
@@ -49,18 +49,15 @@ def _latest_row(session: Session, doc_type: str) -> Optional[TemplateRecord]:
     ).scalar_one_or_none()
 
 
-def _next_version(session: Session, doc_type: str) -> int:
-    latest = _latest_row(session, doc_type)
-    return (latest.version if latest else 0) + 1
-
-
 def _content(payload: TemplateIn) -> dict:
     """What a version says, without its bookkeeping (template_id, version, created_at)."""
     return {
         "anchors": [a.model_dump(mode="json") for a in payload.anchors],
         "fields": [f.model_dump(mode="json") for f in payload.fields],
         "checks": [c.model_dump(mode="json") for c in payload.checks],
-        "hints": payload.hints.model_dump(mode="json"),
+        "hints": payload.hints.model_dump(
+            mode="json", exclude=set() if payload.hints.sample_layout else {"sample_layout", "sample_aspect_ratio"}
+        ),
         "landmarks": [m.model_dump(mode="json") for m in payload.landmarks],
     }
 
@@ -89,7 +86,14 @@ def create_template_version(session: Session, payload: TemplateIn, actor: str = 
     """
     session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:doc_type))"), {"doc_type": payload.template_id})
 
-    next_version = _next_version(session, payload.template_id)
+    latest = _latest_row(session, payload.template_id)
+    if latest:
+        previous = latest.config.get("hints") or {}
+        old_layout = previous.get("sample_layout")
+        new_layout = payload.hints.sample_layout
+        if old_layout != new_layout and (old_layout or new_layout not in (None, "full")):
+            raise HTTPException(status_code=422, detail="Use a separate template name for a different sample layout")
+    next_version = latest.version + 1 if latest else 1
     created_at = date.today()
 
     config = {

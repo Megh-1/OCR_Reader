@@ -38,7 +38,7 @@ Configuration A (all four template switches off) was run in the same notebook; i
 | Second page reader | `glm-ocr:latest`, digest `89d735dd9c07791953756edd275e5501464df61288b1cd5486c5c50c8c058b32`, Ollama server on card 1 (port 11435), `prompt_style` `skeleton` |
 | Ollama | 0.40.16, `OLLAMA_CONTEXT_LENGTH=12288`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_KEEP_ALIVE=-1`, one server per GPU |
 | Engine settings | `max_tokens` 4096, `timeout_s` 600 (repository default 120), `concurrency` 2, `connect_timeout_s` 10 |
-| Quantisation of the two models | unknown (the digests identify the Ollama tags; the run did not record the quantisation) |
+| Quantisation of the two models | `qwen3-vl:8b-instruct` Q4_K_M (8.2B parameters, vision encoder 576M); `glm-ocr:latest` F16 (0.9B, vision encoder 434M). Read on 2026-12-28 with `ollama show` from a local Ollama whose model IDs (`70e58e37beb1`, `89d735dd9c07`) are the prefixes of the run's digests; the run itself did not record it |
 | Crop reader | not used in this run |
 | OCR | Tesseract 5.5.0 (English and OSD tessdata) |
 | Other software | Python 3.13, PostgreSQL 17.6, Redis 7.4.7, pymupdf 2.2, opencv-python-headless 5.1.0.95, numpy 2.5.5, pydantic 2.14.4 (full list: `pip_freeze.txt` of the run) |
@@ -63,6 +63,7 @@ Ollama server per GPU.
 | Fields | 264 labels (8 x 33), 10 of them printed blank on the page; the setup log reports "labels checked by a person: 264/264" |
 | Label file revision or date | unknown. Neither the run nor the notebook records one. The files of the Kaggle dataset the run read were created on 2026-12-15 (15:46 UTC), so the labels are that revision or older. `data_and_scripts_sha256` above identifies the data the run was given |
 | Repeats | 1 |
+| Where the data may live | the private Kaggle dataset the run read. Hitansh confirmed on 2026-12-28 that the client's approval covers it; no other upload destination is approved |
 
 ## Result (from `docs/template-ab-benchmark.md` and `report/template_ab.md`)
 
@@ -78,7 +79,6 @@ scans it also counts OCR misses. All 8 documents completed; no engine gave no an
 ## Unknown
 
 * Prompt version id.
-* Quantisation of `qwen3-vl:8b-instruct` and `glm-ocr`.
 * Label file revision or date (bounded above: not later than 2026-12-15 15:46 UTC).
 * Whether `READER_PAGE_NORMALISE`, `_SHARPER`, `_LAYER` were set in the Kaggle environment: the notebook does not set them, so the commit's defaults are assumed.
 * The exact Kaggle container image.

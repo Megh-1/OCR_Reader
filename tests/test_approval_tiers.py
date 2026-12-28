@@ -18,6 +18,8 @@ from tests.test_field_extraction import ocr_responses
 from tests.test_pipeline import make_image_bytes, save_template
 from tests.test_validation import make_extraction, make_field
 
+pytestmark = pytest.mark.usefixtures("sequential_field_ocr")  # see tests/conftest.py
+
 
 @pytest.fixture()
 def threshold_80(monkeypatch):

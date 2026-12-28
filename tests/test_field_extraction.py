@@ -1,11 +1,14 @@
 import io
 from unittest.mock import Mock
 
+import pytest
 from PIL import Image
 
 import app.config as config
 import app.modules.field_extraction as field_extraction
 from app.schemas.template import TemplateField
+
+pytestmark = pytest.mark.usefixtures("sequential_field_ocr")  # see tests/conftest.py
 
 
 def blank_image_bytes(size: tuple[int, int] = (500, 500)) -> bytes:

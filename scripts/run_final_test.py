@@ -13,12 +13,13 @@ own Redis database, settings set through the environment), the test split goes t
   * each page engine alone (page_qwen3vl, page_glmocr), no second reader.
 
 Only totals go into docs/reader-results.md (scripts/score_real.table: documents, fields, right, auto, wrong at auto, hallucinations by input kind),
-never a per-document or per-field line. Raw results go to data/eval_real/results/ (git-ignored). On success it writes test/SPENT with the date and
+never a per-document or per-field line. Raw results stay in memory. Before inference the runner reserves test/SPENT with the date and
 the commit, so a second run is refused. Nothing here is a tuning loop: the numbers are reported as they come.
 """
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import subprocess
@@ -33,7 +34,6 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 TEST = ROOT / "data" / "eval_real" / "test"
-RESULTS = ROOT / "data" / "eval_real" / "results"
 REPORT = ROOT / "docs" / "reader-results.md"
 ENGINES_FILE = "config/reader_engines.json"
 from template_switches import CONFIGS as TEMPLATE_CONFIGS  # noqa: E402
@@ -106,9 +106,23 @@ def main() -> int:
         print("data/eval_real/test is already spent (see test/SPENT). Nothing was run.")
         return 1
 
+    from scripts.split_guard import preflight
+
+    try:
+        preflight(TEST.parent.parent, "test")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error):
+        print("Final test blocked. Check the approved lineage, documents and verified label grid.")
+        return 1
+
     from score_real import score, table
 
-    RESULTS.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        with (TEST / "SPENT").open("x", encoding="utf-8") as marker:
+            marker.write(f"{stamp} {commit()}\n")
+    except FileExistsError:
+        print("Final test already reserved.")
+        return 1
     runs: dict[str, dict] = {}  # settings key -> raw results
     sections: list[str] = []
     for i, (name, settings) in enumerate(configurations()):
@@ -119,14 +133,11 @@ def main() -> int:
         else:
             results = run_one(name, settings, i)
             runs[key] = results
-            (RESULTS / f"final_{i}.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
             note = ""
         sections.append(f"### {name} (test){note}\n\n{table(name, score(results, 'test', _final_test=True))}\n")
 
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with REPORT.open("a", encoding="utf-8") as fh:
         fh.write(f"\n## Final test (Step 7), run once on {stamp} at commit {commit()}\n\nTotals only; labels verified (test/LABELS_VERIFIED).\n\n" + "\n".join(sections))
-    (TEST / "SPENT").write_text(f"{stamp} {commit()}\n", encoding="utf-8")
     print("final test done; totals appended to docs/reader-results.md; test/SPENT written")
     return 0
 

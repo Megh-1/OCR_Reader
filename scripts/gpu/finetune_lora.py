@@ -15,7 +15,6 @@ model learns what to say about a crop, not to reproduce the question. Held-out d
 
 import argparse
 import gc
-import json
 import math
 import os
 import random
@@ -27,6 +26,7 @@ from peft import LoraConfig, get_peft_model
 from PIL import Image
 from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
 
+from training_inputs import load_training_rows
 from prompts import open_crop, prepare, prepared_size
 
 BASE = Path.home() / "idp_work"
@@ -58,6 +58,15 @@ def main() -> None:
     ap.add_argument("--max-samples", type=int, default=0, help="for a quick speed test")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    repeat = {k: int(v) for k, v in (r.split("=") for r in args.repeat)}
+    samples = []
+    for name in args.train:
+        path = BASE / name
+        try:
+            rows = load_training_rows(path)
+        except Exception:
+            raise SystemExit("Training input rejected. Check the export pins, partitions and crops.") from None
+        samples += rows * repeat.get(path.stem, 1)
 
     rank, world, device = int(os.environ.get("RANK", 0)), int(os.environ.get("WORLD_SIZE", 1)), int(os.environ.get("LOCAL_RANK", 0))
     torch.cuda.set_device(device)
@@ -67,12 +76,6 @@ def main() -> None:
     torch.manual_seed(args.seed)
     fractions = [float(x) for x in args.mem_fraction.split(",")]
     torch.cuda.set_per_process_memory_fraction(fractions[min(device, len(fractions) - 1)], device)
-    repeat = {k: int(v) for k, v in (r.split("=") for r in args.repeat)}
-    samples = []
-    for name in args.train:
-        path = BASE / name
-        rows = [{**json.loads(l), "_root": str(path.parent)} for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
-        samples += rows * repeat.get(path.stem, 1)
     if args.max_samples:
         samples = random.sample(samples, min(args.max_samples, len(samples)))
     for s in samples:

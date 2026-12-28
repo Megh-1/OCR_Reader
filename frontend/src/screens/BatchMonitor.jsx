@@ -41,6 +41,7 @@ function docSummary(doc) {
   let template = null;
   let unconfirmed = 0;
   for (const p of pages) {
+    if (p.routing?.state === 'skipped') continue;
     if (!p.confirmed) {
       unconfirmed += 1;
       continue;
@@ -66,6 +67,7 @@ function docNote(doc, template, unconfirmed) {
 export default function BatchMonitor({ param, onQueueChange }) {
   const [files, setFiles] = useState([]);
   const [typeHint, setTypeHint] = useState('');
+  const [readAllPages, setReadAllPages] = useState(false);
   const [templates, setTemplates] = useState([]);
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -169,7 +171,7 @@ export default function BatchMonitor({ param, onQueueChange }) {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await submitBatch(files, typeHint || undefined);
+      const res = await submitBatch(files, typeHint || undefined, readAllPages);
       setFiles([]);
       refreshRecent();
       navigate('batch', res.batch_id);
@@ -299,6 +301,10 @@ export default function BatchMonitor({ param, onQueueChange }) {
             </NativeSelect>
           </Label>
 
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={readAllPages} onChange={(event) => setReadAllPages(event.target.checked)} />
+            Read every page
+          </label>
           <Button variant="primary" size="lg" disabled={!files.length || submitting} onClick={handleSubmit}>
             <Play />
             {submitting ? 'Uploading…' : files.length ? `Process ${files.length} document${files.length > 1 ? 's' : ''}` : 'Process documents'}
@@ -406,6 +412,9 @@ export default function BatchMonitor({ param, onQueueChange }) {
                           </Badge>
                         </li>
                       ))}
+                      {batch.summary.attachments_skipped > 0 && (
+                        <li><Badge tone="warning">Attachments set aside: {batch.summary.attachments_skipped}</Badge></li>
+                      )}
                       {Object.entries(batch.summary.unmatched).map(([reason, n]) => (
                         <li key={reason}>
                           <Badge tone={reason === 'ambiguous_match' ? 'danger' : 'warning'}>
@@ -498,6 +507,50 @@ function Flow({ batch, stats, live, finished, waiting }) {
   );
 }
 
+const PAGE_CLASSES = { awb: 'AWB', continuation: 'Possible continuation', attachment: 'Attachment', uncertain: 'Uncertain' };
+const ROUTING_REASONS = {
+  awb_form: 'AWB headings',
+  possible_continuation: 'Continuation or goods headings',
+  possible_awb: 'Possible AWB headings or number',
+  insufficient_evidence: 'Insufficient evidence',
+  no_awb_in_packet: 'No AWB detected in this packet',
+  text_and_image_disagree: 'PDF text and OCR disagree',
+  routing_read_failed: 'Page classification unavailable',
+  blank_page: 'Blank page',
+  invoice: 'Invoice headings',
+  packing_list: 'Packing list headings',
+  customs_declaration: 'Customs declaration headings',
+  cover_sheet: 'Cover sheet headings',
+  delivery_note: 'Delivery note headings',
+};
+
+function PageManifest({ pages }) {
+  if (!pages?.some((page) => page.routing)) return null;
+  return (
+    <details className="mt-2 text-xs text-foreground-secondary">
+      <summary className="cursor-pointer">Page routing</summary>
+      <ul className="mt-1 space-y-1">
+        {pages.map((page) => {
+          const route = page.routing;
+          return (
+            <li key={page.page_index}>
+              Page {page.page_index + 1} · {PAGE_CLASSES[route?.classification] ?? 'Unclassified'}
+              {route && ' · ' + ROUTING_REASONS[route.reason]}
+              {' · '}{route?.state === 'skipped' ? 'Set aside' : 'Read'}
+              {page.extraction_result_id && (
+                <a className="ml-2 underline" href={'#/results/' + page.extraction_result_id}>View result</a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {pages.some((page) => page.routing?.state === 'skipped') && (
+        <p className="mt-1">To extract a page that was set aside, upload the original with the same template and select Read every page.</p>
+      )}
+    </details>
+  );
+}
+
 function DocRow({ doc }) {
   const { counts, resultId, template, unconfirmed } = docSummary(doc);
   const time = seconds(doc.started_at, doc.finished_at);
@@ -509,6 +562,7 @@ function DocRow({ doc }) {
         <span className="block truncate font-medium text-foreground">{doc.filename}</span>
         {note && <span className={cn('block truncate text-xs', doc.status === 'failed' ? 'text-danger' : 'text-foreground-secondary')}>{note}</span>}
         {doc.attempts > 1 && <span className="block text-xs text-warning">Tried {doc.attempts} times</span>}
+        <PageManifest pages={doc.result?.pages} />
       </th>
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">

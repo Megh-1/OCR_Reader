@@ -84,6 +84,7 @@ services:
     image: idp-pipeline:runtime
     command: ["python", "-m", "app.worker"]
     environment:
+      PAGE_ROUTING: ${PAGE_ROUTING:-off}
       DATABASE_URL: postgresql+psycopg://idp:${POSTGRES_PASSWORD:-idp}@postgres:5432/idp_pipeline
       REDIS_URL: redis://redis:6379/0
       # Vision-model reader (optional): the URL of scripts/gpu/serve_reader.py on a GPU machine. Unset = Tesseract only.

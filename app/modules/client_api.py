@@ -119,11 +119,12 @@ def _review(session: Session, doc: BatchDocumentRecord) -> tuple[AwbReviewSummar
     )
     statuses = [field_status(f) for fields in stored for f in fields.values()]
     unverified = statuses.count("unverified")
+    skipped = sum((p.get("routing") or {}).get("state") == "skipped" for p in pages)
     summary = AwbReviewSummary(
         fields=len(statuses),
         settled=len(statuses) - unverified,
         awaiting_review=unverified,
-        unrecognised_pages=len(pages) - len(stored),
+        unrecognised_pages=len(pages) - skipped - len(stored),
     )
     return summary, _review_state(statuses, summary.unrecognised_pages)
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from time import perf_counter
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -41,14 +42,18 @@ from app.config import (
     BATCH_MAX_RETRIES,
     BATCH_RETRY_INTERVALS,
     MAX_UPLOAD_BYTES,
+    PAGE_ROUTING,
 )
 from app.db import SessionLocal
-from app.modules import audit, page_pipeline
+from app.modules import audit, page_pipeline, page_routing
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
 from app.modules.ingestion import IngestionError
-from app.modules.pipeline import ProcessDocumentResponse, prepare_document, process_page
+from app.modules.template_store import get_latest_template
+from app.schemas.document_types import DEFAULT_BASE_SCHEMA
+from app.schemas.page_routing import PageRoute
+from app.modules.pipeline import PageResult, ProcessDocumentResponse, prepare_document, process_page
 from app.schemas.batch import (
     BatchDocumentStatus,
     BatchDocumentSubmitted,
@@ -88,6 +93,7 @@ def _batch_status(counts: dict[str, int]) -> str:
 @router.post("/documents/batch", response_model=BatchSubmitResponse, status_code=202)
 def submit_batch(
     files: list[UploadFile] = File(...), type_hint: Optional[str] = Form(None), principal: Principal = Depends(caller),
+    read_all_pages: bool = Form(False),
 ) -> BatchSubmitResponse:
     """
     Accepts several documents, records them, enqueues one job each and returns a
@@ -106,7 +112,7 @@ def submit_batch(
                     "message": f"{len(files)} documents submitted; a batch holds at most {BATCH_MAX_DOCUMENTS}"},
         )
     uploads = read_uploads(files)
-    batch_id = enqueue_uploads(uploads, type_hint, principal, route="/documents/batch")
+    batch_id = enqueue_uploads(uploads, type_hint, principal, route="/documents/batch", read_all_pages=read_all_pages)
     return BatchSubmitResponse(
         batch_id=batch_id,
         status="queued",
@@ -144,7 +150,8 @@ def check_queue() -> None:
 
 
 def register_uploads(
-    session: Session, uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str
+    session: Session, uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str,
+    *, read_all_pages: bool = False,
 ) -> tuple[str, list[int]]:
     """
     Adds a batch of these uploads owned by the caller, its documents ("queued") and the upload audit event to the
@@ -159,7 +166,8 @@ def register_uploads(
     session.flush()
     records = [
         BatchDocumentRecord(batch_id=batch_id, position=i, filename=name, status="queued", attempts=0,
-                            payload=data, created_at=now)
+                            payload=data, created_at=now,
+                            result={"read_all_pages": True} if read_all_pages else None)
         for i, (name, data) in enumerate(uploads)
     ]
     session.add_all(records)
@@ -210,7 +218,8 @@ def requeue_stranded() -> int:
     return requeued
 
 
-def enqueue_uploads(uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str) -> str:
+def enqueue_uploads(uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str,
+                    *, read_all_pages: bool = False) -> str:
     """
     Records a batch of these uploads owned by the caller, enqueues one job per document and returns the batch_id.
     Shared by POST /documents/batch and POST /api/v1/awbs without an Idempotency-Key, so both run the same worker,
@@ -219,7 +228,7 @@ def enqueue_uploads(uploads: list[tuple[str, bytes]], type_hint: Optional[str], 
     """
     check_queue()
     with SessionLocal() as session:
-        batch_id, document_ids = register_uploads(session, uploads, type_hint, principal, route)
+        batch_id, document_ids = register_uploads(session, uploads, type_hint, principal, route, read_all_pages=read_all_pages)
         session.commit()
 
     enqueued = 0
@@ -293,7 +302,10 @@ def batch_status(batch_id: str, principal: Principal = Depends(caller)) -> Batch
                 summary.pages += 1
                 for engine in page.get("engines_down") or []:
                     summary.engines_down[engine] = summary.engines_down.get(engine, 0) + 1
-                if page.get("confirmed"):
+                route = page.get("routing") or {}
+                if route.get("state") == "skipped":
+                    summary.attachments_skipped += 1
+                elif page.get("confirmed"):
                     name = (page.get("result") or {}).get("template_id", "?")
                     summary.by_template[name] = summary.by_template.get(name, 0) + 1
                 else:
@@ -388,19 +400,45 @@ def _check_inference() -> None:
 
 
 def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[str], owner: Optional[str] = None) -> None:
+    start = perf_counter()
     pages, metadata, text_layers = prepare_document(payload, filename, type_hint)
+    render_s = perf_counter() - start
     _check_inference()  # after ingestion (a bad file fails for good), before any page writes a result
 
     with SessionLocal() as session:
-        done = list((session.get(BatchDocumentRecord, document_id).result or {}).get("pages", []))
+        partial = session.get(BatchDocumentRecord, document_id).result or {}
+    done = list(partial.get("pages", []))
+    timing = dict(partial.get("batch_timing") or {})
+    timing["ingestion_s"] = round(timing.get("ingestion_s", 0) + render_s, 3)
+    routes = partial.get("page_routes")
+    read_all_pages = partial.get("read_all_pages", False)
+    if routes is None and not done and len(pages) > 1 and PAGE_ROUTING != "off":
+        template = get_latest_template(type_hint) if type_hint else None
+        if not type_hint or (template is not None and template.hints.base_schema == DEFAULT_BASE_SCHEMA):
+            plans, routing_s = page_routing.plan(pages, text_layers, allow_skips=PAGE_ROUTING == "skip_attachments" and not read_all_pages)
+            routes = [p.model_dump(mode="json") for p in plans]
+            timing["routing_s"] = routing_s
+            _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count,
+                                "pages": done, "page_routes": routes, "batch_timing": timing, "read_all_pages": read_all_pages})
 
-    # Ingestion is deterministic, so page i of a retry is page i of the first attempt.
+    # Reuse the saved route plan on retry, even if configuration changed. Every
+    # original page consumes one position, including pages set aside by routing.
     for i in range(len(done), len(pages)):
-        done.append(process_page(pages[i], i, type_hint, text_layers[i], owner=owner).model_dump(mode="json"))
-        _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count, "pages": done})
+        route = PageRoute.model_validate(routes[i]) if routes else None
+        if route is not None and route.state == "skipped":
+            result = PageResult(page_index=i, confirmed=False, reader="none", routing=route)
+        else:
+            start = perf_counter()
+            result = process_page(pages[i], i, type_hint, text_layers[i], owner=owner)
+            timing["extraction_s"] = round(timing.get("extraction_s", 0) + perf_counter() - start, 3)
+            if route is not None:
+                result.routing = route.model_copy(update={"state": "extracted"})
+        done.append(result.model_dump(mode="json"))
+        _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count,
+                            "pages": done, "page_routes": routes, "batch_timing": timing, "read_all_pages": read_all_pages})
 
-    # Validate the assembled body against the response model the synchronous endpoint returns.
-    body = ProcessDocumentResponse(filename=metadata.filename, page_count=metadata.page_count, pages=done)
+    # Do not publish a complete result until every original page has an outcome.
+    body = ProcessDocumentResponse(filename=metadata.filename, page_count=metadata.page_count, pages=done, batch_timing=timing)
     _finish(document_id, "completed", result=body.model_dump(mode="json"))
 
 

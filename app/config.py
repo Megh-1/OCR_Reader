@@ -620,6 +620,12 @@ BATCH_RETRY_INTERVALS: tuple[int, ...] = tuple(int(s) for s in os.environ.get("B
 BATCH_MAX_RETRIES: int = len(BATCH_RETRY_INTERVALS)
 # One document takes seconds (roughly 5-6 s per OCR page on this machine's synthetic
 # corpus); this is a ceiling for a hung Tesseract, not a target.
+# off reads every page without classification. Shadow records decisions while reading every page.
+# skip_attachments is experimental and should be enabled only after validating page-level recall.
+PAGE_ROUTING: str = os.environ.get("PAGE_ROUTING", "off").strip().lower()
+if PAGE_ROUTING not in ("off", "shadow", "skip_attachments"):
+    raise ValueError("PAGE_ROUTING must be off, shadow or skip_attachments")
+
 BATCH_JOB_TIMEOUT: int = 600
 
 # Optional absolute path to the tesseract binary, for environments where

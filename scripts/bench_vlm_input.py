@@ -124,7 +124,22 @@ def collect(api: str, status: dict) -> dict:
         rec["seconds"] = _seconds(d)
         rec["pages"] = d.get("page_count") or d.get("pages_done") or 1
         if d["status"] == "completed":
-            page = d["result"]["pages"][0]
+            body = d["result"]
+            rec["routing_pages"] = [
+                {
+                    "index": p["page_index"], "routing": p.get("routing"),
+                    "template_matched": bool((p.get("result") or {}).get("template_matched")),
+                    "waybill_evidence": bool(
+                        (f := ((p.get("result") or {}).get("fields") or {}).get("awb_number") or {}).get("value")
+                        and f.get("grounded") and f.get("agreed") and f.get("field_associated")
+                    ),
+                    "engines_down": p.get("engines_down", []),
+                }
+                for p in body["pages"]
+            ]
+            rec["batch_timing"] = body.get("batch_timing")
+            rec["queue_s"] = (datetime.fromisoformat(d["started_at"]) - datetime.fromisoformat(status["created_at"])).total_seconds()
+            page = body["pages"][0]
             rid = page.get("extraction_result_id")
             rec["engines_down"] = page.get("engines_down", [])
             if rid:

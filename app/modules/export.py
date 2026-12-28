@@ -80,6 +80,11 @@ def build_export(session: Session, batch_id: str, docs: Sequence[BatchDocumentRe
     for d in docs:
         pages = []
         for page in (d.result or {}).get("pages", []):
+            route = page.get("routing") or {}
+            if route.get("state") == "skipped":
+                pages.append({"recognised": False, "page_index": page["page_index"], "routing": route,
+                              "reason": "attachment_set_aside"})
+                continue
             rid = page.get("extraction_result_id")
             rec = records.get(rid)
             if rec is None:
@@ -112,7 +117,8 @@ def build_export(session: Session, batch_id: str, docs: Sequence[BatchDocumentRe
             "emitted": total - counts["unverified"] if strict else total,
             "withheld": counts["unverified"] if strict else 0,
             "emitted_basis": counts,
-            "unrecognised_pages": sum(1 for d in documents for p in d["pages"] if not p["recognised"]),
+            "unrecognised_pages": sum(1 for d in documents for p in d["pages"]
+                                      if not p["recognised"] and p["reason"] != "attachment_set_aside"),
         },
         "documents": documents,
     }

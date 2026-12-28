@@ -22,6 +22,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 from app import config
+from app.schemas.page_routing import PageRoute
 from app.modules import audit
 from app.models.text_layer import TextLayer
 from app.modules.alignment import Alignment, align_page
@@ -50,6 +51,7 @@ log = logging.getLogger(__name__)
 
 class PageResult(BaseModel):
     page_index: int
+    routing: Optional[PageRoute] = None
     confirmed: bool
     reason: Optional[str] = None  # Module 5's rejection reason, set only when confirmed is False
     review_queue_id: Optional[int] = None  # new_template_needed id, set only when confirmed is False
@@ -72,6 +74,7 @@ class ProcessDocumentResponse(BaseModel):
     filename: str
     page_count: int
     pages: list[PageResult]
+    batch_timing: Optional[dict[str, float]] = None
 
 
 def preprocess_for_template(

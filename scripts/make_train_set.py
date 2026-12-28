@@ -30,13 +30,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent / "gpu"))
 
-from scripts import make_crops as C  # noqa: E402
-from prompts import prompt_for  # noqa: E402
+from scripts import split_guard  # noqa: E402
+from scripts.gpu.prompts import prompt_for  # noqa: E402
 
-ROOT = C.ROOT
-FORM = C.P.FORM
+ROOT = Path(__file__).resolve().parents[1] / "data" / "real_awb"
+FORM = os.environ.get("IDP_FORM", "B")
 ROUND = os.environ.get("IDP_ROUND", "")  # "4": the varied data of scripts/synth_formats.py, in its own folder
 OUT = ROOT / "work" / (f"trainset{ROUND}" if FORM == "B" else f"trainset{ROUND}_M")
 SPLIT_KEY = {"B": "B_bangkok_printer", "M": "M_mumbai_printer"}[FORM]
@@ -53,8 +52,7 @@ rnd = random.Random(3)
 
 
 def canonical(f: dict) -> dict:
-    """The reference-form generator writes the HS code and invoice the way the reference prints them ("HS CODE: 84159000",
-    "INV: EX/ZZ/0099/24-25"); the labels, and so the model's answers, carry the code and the number alone."""
+    """Remove printed HS and invoice labels so training answers contain only the value."""
     f = dict(f)
     f["hs_code"] = re.sub(r"^\s*HS\s*CODE\s*[:.]?\s*", "", f.get("hs_code", ""), flags=re.I)
     f["invoice_reference"] = re.sub(r"^\s*INV\s*[:.]?\s*", "", f.get("invoice_reference", ""), flags=re.I)
@@ -115,6 +113,8 @@ def answer(entry: dict, f: dict, vis: dict[str, str]) -> str | None:
 
 
 def build(set_name: str, items: list[tuple], all_levels: bool, tokens_by_doc: dict | None = None) -> None:
+    from scripts import make_crops as C
+
     samples, skipped, empties = [], 0, 0
     for doc_id, data, filename, fields, boxes in items:
         page, al = C.align_page(data, filename)
@@ -144,15 +144,27 @@ def build(set_name: str, items: list[tuple], all_levels: bool, tokens_by_doc: di
             if s["level"] > 0:
                 by_key.setdefault((s["doc"], tuple(s["fields"])), []).append(s)
         chosen += [rnd.choice(v) for v in by_key.values()]
+    if set_name == "real_train":
+        for row in chosen:
+            row["lineage"] = os.environ["IDP_LINEAGE_SHA256"]
+            row["crop_sha256"] = split_guard.digest((OUT / "crops" / row["image"]).read_bytes())
     (OUT / f"{set_name}.jsonl").write_text("\n".join(json.dumps(s, ensure_ascii=False) for s in chosen) + "\n", encoding="utf-8")
     print(f"{set_name}: {len(chosen)} samples ({skipped} partly-cut or unconfirmed crops skipped, {empties} EMPTY answers among all levels)")
 
 
 def main() -> None:
+    only = set(sys.argv[1:])
+    if not only or "real_train" in only:
+        try:
+            templates = split_guard.read_json(ROOT / "split.json")["templates"]
+            approved = split_guard.preflight(ROOT.parent, "train", templates)
+            split = templates[SPLIT_KEY]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise SystemExit("Real training blocked. Check the frozen split and approved lineage.") from None
+    from scripts import make_crops as C
+
     OUT.mkdir(parents=True, exist_ok=True)
     C.load_reference_printed()
-    split = json.loads((ROOT / "split.json").read_text(encoding="utf-8"))["templates"][SPLIT_KEY]
-    only = set(sys.argv[1:])
     for syn, directory in SYNTHETIC:
         if only and syn not in only:
             continue
@@ -164,6 +176,7 @@ def main() -> None:
         return
     tokens_all = json.loads((ROOT / "work" / "tokens.json").read_text(encoding="utf-8"))
     real, tok = [], {}
+    seen = set()
     for lab in sorted((ROOT / "labels").glob("*.json")):
         num = lab.name[:2]
         if num not in split["train"]:  # held-out and unassigned documents never enter training
@@ -171,10 +184,19 @@ def main() -> None:
         doc = json.loads(lab.read_text(encoding="utf-8"))
         if not doc["form"].startswith(FORM):
             continue
-        pdf = next(ROOT.glob(f"*/{doc['file']}"))
-        real.append((num, pdf.read_bytes(), pdf.name, doc["fields"], None))
+        paths = [p for p in ROOT.glob("*/*") if p.name == doc["file"] and p.is_file()]
+        if len(paths) != 1 or num in seen:
+            raise SystemExit("Ambiguous real training source")
+        pdf = paths[0]
+        content = pdf.read_bytes()
+        if split_guard.digest(content) != approved[num.casefold()]:
+            raise SystemExit("Real training document changed")
+        seen.add(num)
+        real.append((num, content, pdf.name, doc["fields"], None))
         rec = tokens_all[lab.name]
         tok[num] = rec["native"] or rec["ocr"]
+    if seen != set(split["train"]):
+        raise SystemExit("Incomplete real training sources")
     build("real_train", real, all_levels=False, tokens_by_doc=tok)
 
 

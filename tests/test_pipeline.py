@@ -1,6 +1,7 @@
 import io
 from unittest.mock import Mock
 
+import pytest
 from PIL import Image
 
 import app.modules.field_extraction as field_extraction
@@ -9,6 +10,8 @@ import app.modules.type_identification as type_identification
 from app.db import SessionLocal
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
+
+pytestmark = pytest.mark.usefixtures("sequential_field_ocr")  # see tests/conftest.py
 
 
 def make_image_bytes(size: tuple[int, int] = (20, 20)) -> bytes:

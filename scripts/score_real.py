@@ -10,7 +10,8 @@ and a wrong document type (an ID card) all count as WRONG. Comparison: app/utils
 numbers as numbers; leading printed label dropped for hs_code / invoice_reference) and nothing else.
 
 Per input kind (digital / scan / photo): fields right, % at auto, wrong at auto, right-but-flagged, hallucinations (a non-empty value that
-matches nothing on the page's text layer or whole-page Tesseract words, fuzzy < 80). The first line is "LABELS UNVERIFIED" unless every label
+matches nothing on the page's text layer or whole-page Tesseract words, fuzzy < 80), and of those the ones that are right
+(unsupported_right: the page check missed them, so on scans 'hallucinations' overstates invented values). The first line is "LABELS UNVERIFIED" unless every label
 row carries verified_by. The test split is refused unless scripts/run_final_test.py calls score() itself.
 """
 
@@ -94,12 +95,16 @@ def score(results: dict, split: str, *, _final_test: bool = False) -> dict:
                 t["right_flagged"] += 1
             if got.strip() and pt.best_score(got) < HALLUCINATION_FUZZY:
                 t["hallucinations"] += 1
+                # Diagnostic only, changes no other count: a RIGHT value the page check could not find is a miss of the
+                # page check (on scans, usually Tesseract failing to read what the page reader read), not an invented value.
+                if right:
+                    t["unsupported_right"] += 1
     return {"labels_verified": verified, "by_kind": {k: dict(v) for k, v in tot.items() if v["documents"]}}
 
 
 def table(name: str, sc: dict) -> str:
     lines = [] if sc["labels_verified"] else ["LABELS UNVERIFIED", ""]
-    lines.append(f"| {name} | kind | docs | fields | right | % right | auto | % auto | wrong@auto | right-but-flagged | hallucinations |")
+    lines.append(f"| {name} | kind | docs | fields | right | % right | auto | % auto | wrong@auto | right-but-flagged | hallucinations (of which right) |")
     lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
     allk: dict[str, int] = defaultdict(int)
     rows = list(sc["by_kind"].items())
@@ -110,7 +115,7 @@ def table(name: str, sc: dict) -> str:
         g = lambda key: v.get(key, 0)  # noqa: E731
         f = g("fields") or 1
         lines.append(f"| | {k} | {g('documents')} | {g('fields')} | {g('right')} | {100 * g('right') / f:.1f} | {g('auto')} | {100 * g('auto') / f:.1f} "
-                     f"| {g('wrong_auto')} | {g('right_flagged')} | {g('hallucinations')} |")
+                     f"| {g('wrong_auto')} | {g('right_flagged')} | {g('hallucinations')} ({g('unsupported_right')}) |")
     return "\n".join(lines)
 
 

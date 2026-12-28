@@ -259,7 +259,7 @@ def totals(score: dict) -> dict:
         "fields": t["fields"], "right": t["right"], "pct_right": round(100 * t["right"] / fields, 1),
         "auto": t["auto"], "pct_auto_coverage": round(100 * t["auto"] / fields, 1), "wrong_auto": t["wrong_auto"],
         "auto_precision": round(100 * (t["auto"] - t["wrong_auto"]) / t["auto"], 1) if t["auto"] else None,
-        "hallucinations": t["hallucinations"],
+        "hallucinations": t["hallucinations"], "unsupported_right": t["unsupported_right"],
     }
 
 
@@ -300,12 +300,12 @@ def render_latency(runs: list[dict]) -> str:
 
 
 def render_dev(runs: list[dict], scores: list[dict]) -> str:
-    lines = ["| mode | run | fields | right | % right | auto | % auto | auto precision | wrong@auto | hallucinations | median s/doc | p90 s/doc | s/page |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| mode | run | fields | right | % right | auto | % auto | auto precision | wrong@auto | hallucinations (of which right) | median s/doc | p90 s/doc | s/page |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for i, (run, sc) in enumerate(zip(runs, scores)):
         t, lat = totals(sc), latency(run["docs"])
         prec = "-" if t["auto_precision"] is None else f"{t['auto_precision']}%"
         lines.append(f"| {run['mode']} | {run.get('repeat', i)} | {t['fields']} | {t['right']} | {t['pct_right']} | {t['auto']} | {t['pct_auto_coverage']} | {prec} | {t['wrong_auto']} | "
-                     f"{t['hallucinations']} | {lat['median_s_per_doc']} | {lat['p90_s_per_doc']} | {lat['s_per_page']} |")
+                     f"{t['hallucinations']} ({t['unsupported_right']}) | {lat['median_s_per_doc']} | {lat['p90_s_per_doc']} | {lat['s_per_page']} |")
     by_mode: dict[str, list[dict]] = defaultdict(list)
     for run, sc in zip(runs, scores):
         by_mode[run["mode"]].append(totals(sc))

@@ -103,3 +103,17 @@ def test_correction_changes_nothing_for_reads_without_the_acn_template(labels, m
     new = score_real.score(results, "dev")
     monkeypatch.setattr(score_real, "AWB_TEMPLATES", PRE_ACN_TEMPLATES)
     assert score_real.score(results, "dev") == new
+
+
+def test_a_right_value_the_page_check_missed_is_split_out_of_hallucinations(labels, monkeypatch):
+    # A scan where Tesseract read nothing useful: every value is right, every value "matches nothing on the page".
+    monkeypatch.setattr(score_real, "_page_text", lambda split, entry: PageText(layer="", ocr="unreadable noise"))
+    fields = {fid: {"value": value, "tier": "review"} for fid, value in labels.items()}
+    fields["currency"] = {"value": "xyz", "tier": "review"}
+    results = {"docs": {"example": {"status": "ok", "template_id": "air_waybill", "fields": fields}}}
+
+    counts = score_real.score(results, "dev")["by_kind"]["digital"]
+
+    # The existing counts are unchanged; the diagnostic says 32 of the 33 "hallucinations" are right values.
+    assert counts == {"documents": 1, "fields": 33, "right": 32, "right_flagged": 32, "hallucinations": 33, "unsupported_right": 32}
+    assert "| 33 (32) |" in score_real.table("x", score_real.score(results, "dev"))

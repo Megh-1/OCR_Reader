@@ -84,3 +84,60 @@ def test_worker_accounts_for_every_page_and_supports_full_read(client, redis_con
     assert [call.args[1] for call in read.call_args_list] == ([0, 1, 2] if read_all_pages else [1, 2])
     assert state["summary"]["attachments_skipped"] == (0 if read_all_pages else 1)
     assert "routing_s" in doc["result"]["batch_timing"]
+
+
+def test_retry_reuses_saved_plan_and_skipped_page_export(client, redis_conn, monkeypatch):
+    monkeypatch.setattr(batch, "PAGE_ROUTING", "skip_attachments")
+    monkeypatch.setattr(batch, "_check_inference", lambda: None)
+    monkeypatch.setattr(batch, "prepare_document", lambda *_: ([b"first", b"second", b"last"],
+                         SimpleNamespace(filename="packet.pdf", page_count=3), [None] * 3))
+    ocr = Mock(side_effect=[AWB, COVER, GOODS])
+    monkeypatch.setattr(page_routing, "_ocr_lines", ocr)
+    seen = []
+
+    def process(_data, index, _type, _layer, **kwargs):
+        seen.append(index)
+        if seen == [0, 2]:
+            monkeypatch.setattr(batch, "PAGE_ROUTING", "off")
+            raise TimeoutError("synthetic worker timeout")
+        return PageResult(page_index=index, confirmed=False, reason="no_match")
+
+    monkeypatch.setattr(batch, "process_page", process)
+    batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
+    run_worker(redis_conn)
+    doc = status(client, batch_id)["documents"][0]
+    assert seen == [0, 2, 2] and ocr.call_count == 3
+    assert doc["attempts"] == 2 and doc["pages_done"] == 3 and doc["status"] == "completed"
+    export = client.get(f"/documents/batch/{batch_id}/export").json()
+    assert export["summary"]["unrecognised_pages"] == 2
+    skipped = export["documents"][0]["pages"][1]
+    assert skipped["page_index"] == 1 and skipped["reason"] == "attachment_set_aside"
+
+
+def test_benchmark_detects_missed_later_waybill_and_invalid_page_inventory(monkeypatch):
+    from copy import deepcopy
+    from scripts import score_page_routing
+
+    manifest = [{"kind": "digital", "doc_id": "a"}, {"kind": "scan", "doc_id": "b"}]
+    monkeypatch.setattr(score_page_routing, "score", lambda *_: {
+        "labels_verified": True, "by_kind": {k: {"fields": 33} for k in ("digital", "scan")},
+    })
+
+    def page(index, matched):
+        return {"index": index, "routing": None, "template_matched": matched,
+                "waybill_evidence": False, "engines_down": []}
+
+    def doc(pages):
+        return {"status": "ok", "seconds": 4, "queue_s": 1, "routing_pages": pages}
+
+    baseline = {"batch_seconds": 10, "docs": {"a": doc([page(0, True)]), "b": doc([page(0, True), page(1, True)])}}
+    routed = deepcopy(baseline)
+    r = routed["docs"]["b"]["routing_pages"]
+    r[1]["routing"] = {"state": "skipped", "classification": "attachment", "skip_candidate": True}
+    r[1]["template_matched"] = False
+    expected = {"a": 1, "b": 2}
+    checked = score_page_routing.compare(baseline, routed, manifest, expected)["routing"]["by_input"]["scan"]
+    assert checked["missed_labelled_pages"] == 0 and checked["missed_baseline_awb_candidates"] == 1
+    r.pop()
+    with pytest.raises(ValueError, match="page outcomes are missing"):
+        score_page_routing.compare(baseline, routed, manifest, expected)

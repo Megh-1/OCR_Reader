@@ -479,8 +479,24 @@ export default function TemplateDesigner() {
     const image = imageRef.current;
     if (!part || !image || part.ids.size === 0 || !part.name.trim()) return;
     const keep = part.ids;
+    clearPreview();
     const boxOf = (b) => rectToRelativeBBox(rectsRef.current.get(b.id), image);
     const kept = fields.filter((b) => keep.has(b.fieldId));
+    // A standalone derived field uses its source cell and existing extraction pattern.
+    // Do not add the source as a second output or leave a dangling from_field.
+    for (const field of kept) {
+      if (!field.fromField || keep.has(field.fromField)) continue;
+      const source = fields.find((b) => b.fieldId === field.fromField);
+      if (!source) {
+        setPartNote('Restore the source box for this field before creating a new template.');
+        return;
+      }
+      const rect = rectsRef.current.get(field.id);
+      rect.set({ ...relativeBBoxToRect(boxOf(source), image), scaleX: 1, scaleY: 1 });
+      rect.setCoords();
+      syncLabel(field.id);
+      update(field.id, { fromField: null, optional: false, multiline: source.multiline });
+    }
     const boxes_ = kept.map(boxOf);
     const region = [Math.min(...boxes_.map((b) => b[0])), Math.min(...boxes_.map((b) => b[1])), Math.max(...boxes_.map((b) => b[2])), Math.max(...boxes_.map((b) => b[3]))];
     const MARGIN = 0.15;
@@ -512,7 +528,7 @@ export default function TemplateDesigner() {
     landmarksRef.current = landmarksRef.current.filter((l) => near([l.x, l.y, l.x, l.y]));
     setHintOnly(true);
     setMinAnchors('');
-    hintsRef.current = { ...(hintsRef.current ?? {}), is_part: true };
+    hintsRef.current = { ...(hintsRef.current ?? {}), is_part: true, vlm_reader: null };
     setTemplateId(part.name.trim());
     setLoaded(null);
     setVersions([]);
@@ -741,7 +757,7 @@ export default function TemplateDesigner() {
                   </Button>
                 ) : (
                   <div className="flex flex-col gap-2 rounded-md border border-border-strong p-3">
-                    <p className="text-xs font-medium text-foreground">Keep these fields in the new template</p>
+                    <p className="text-xs font-medium text-foreground">Choose one or more fields. Only these fields will appear in review and export, even if the layout differs.</p>
                     <ul className="scroll-thin max-h-40 overflow-y-auto text-xs">
                       {fields.map((f) => (
                         <li key={f.id}>
@@ -754,7 +770,6 @@ export default function TemplateDesigner() {
                                 const ids = new Set(part.ids);
                                 if (e.target.checked) {
                                   ids.add(f.fieldId);
-                                  if (f.fromField) ids.add(f.fromField); // a derived field is read from another field's box
                                 } else ids.delete(f.fieldId);
                                 setPart({ ...part, ids });
                               }}

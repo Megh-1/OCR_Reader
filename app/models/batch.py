@@ -16,6 +16,7 @@ class BatchRecord(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)  # uuid4 hex, handed back to the caller
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     type_hint: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    template_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     owner: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)  # who uploaded (app/modules/auth.py)
 
 

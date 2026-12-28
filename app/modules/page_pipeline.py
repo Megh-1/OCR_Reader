@@ -5,8 +5,8 @@ review queue, export) is the existing code.
 
 Fallbacks, in order: an engine that is down is dropped (the remaining engines still read the page); no page engine answers -> None, and the page
 goes down the ordinary template path with its auto values capped at spot_check (it was meant to be read by page engines); a page whose
-template does not carry its document type's full field set (an ID card template) is never read here. What the engines are asked for comes from
-the document type (reader_fields).
+template does not carry its document type's full field set is read here only for an explicit selection. The selection
+sets the output schema independently of whether the page matched its boxes.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from app.modules.vlm_reader.client import ReaderUnavailable
 from app.modules.vlm_reader.engines import EngineSpec, load_registry
 from app.schemas import document_types
 from app.schemas.document_types import DocumentType
-from app.schemas.template import TemplateOut
+from app.schemas.template import TemplateFieldReader, TemplateOut
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +130,20 @@ class _TypeField:
         self.id, self.reader, self.compare_as = fid, settings.reader, settings.compare_as
 
 
+def selected_reader(template: TemplateOut) -> page_reader.ReaderFields:
+    """A chosen template controls the request, even when its coordinates cannot be used."""
+    base = base_template(template)
+    definitions = {f.id: f.reader for f in base.fields} if base else {}
+    fields = []
+    for field in template.fields:
+        # Newly drawn fields need not exist in the base schema.
+        wording = field.reader or definitions.get(field.id) or TemplateFieldReader(
+            label=field.label or field.id, description="Copy the printed value under this heading."
+        )
+        fields.append(field.model_copy(update={"reader": wording}))
+    return page_reader.reader_fields(fields, document_type_of(template), label_rules=config.LABEL_RULES)
+
+
 def reads_page_first(template: TemplateOut) -> bool:
     """Whether a page of `template` is meant to be read by the page engines (its document type's page read covers it)."""
     return reader_fields(template) is not None
@@ -191,16 +205,19 @@ def build_summary(tiers: dict[str, TieredField]) -> ValidationSummary:
 
 
 def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_template: Optional[TemplateOut], crop_runner, field_image_bytes: bytes,
-                    vlm_bytes: Optional[bytes] = None, template_boxes: Optional[dict] = None) -> Optional[PageFirstRead]:
+                    vlm_bytes: Optional[bytes] = None, template_boxes: Optional[dict] = None,
+                    selection: Optional[TemplateOut] = None) -> Optional[PageFirstRead]:
     """Read the page with the page engines. `crop_runner()` -> PageExtraction of the template path (called only when a template matched and the
     crop engine is on). `vlm_bytes` is the image every page engine is shown (page_prep.vlm_image); `page_bytes` when None. `template_boxes` are
     the matched template's field boxes on `field_image_bytes`, used when the crop engine did not run. Returns None when page mode cannot be used
     for this page (see the module doc)."""
-    base = base_template(matched_template)
-    reader = reader_fields(matched_template, base)
-    if matched_template is not None and reader is None:
-        return None
-    schema = matched_template or base
+    if selection is not None:
+        schema = selection
+        reader = selected_reader(selection)
+    else:
+        base = base_template(matched_template)
+        reader = reader_fields(matched_template, base)
+        schema = matched_template or base
     if schema is None or reader is None:
         log.warning("page mode: no %s schema is available to judge the page", document_types.DEFAULT_BASE_SCHEMA)
         return None
@@ -228,6 +245,11 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     tiers = tier_fields(schema, {fid: (f.value, f.source_text) for fid, f in primary.fields.items()}, primary.engine, others, page, layout, boxes,
                         scan=crop.scan if crop else None, template_reader=f"template_{crop.reader}" if crop else None,
                         page_engines=[r.engine for r in reads[1:]])
+    # A smaller schema lacks neighbouring checks. Keep these new reads human-verified until measured.
+    if selection is not None:
+        for field in tiers.values():
+            field.tier = "review"
+            field.reasons.append("template_no_match" if matched_template is None else "selected_field")
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,
         engines_used=[r.engine for r in reads], crop_fields=crop.fields if crop else None,

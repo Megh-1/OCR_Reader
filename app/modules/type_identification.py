@@ -139,7 +139,8 @@ def _after_yielding(matches: list[tuple[TemplateOut, Optional[Alignment]]]) -> l
     return kept or matches
 
 
-def identify_document_type(image_bytes: bytes, type_hint: Optional[str] = None) -> IdentificationResult:
+def identify_document_type(image_bytes: bytes, type_hint: Optional[str] = None,
+                           requested: Optional[TemplateOut] = None) -> IdentificationResult:
     """
     Entry point. `image_bytes` is Module 2's output shape (a preprocessed
     page image). Never raises on a failed match - a rejection is a normal,
@@ -168,7 +169,7 @@ def identify_document_type(image_bytes: bytes, type_hint: Optional[str] = None) 
         return passed, scores, alignment
 
     if type_hint is not None:
-        template = get_latest_template(type_hint)
+        template = requested or get_latest_template(type_hint)
         if template is None:
             # A hint that doesn't resolve is informative on its own - never
             # silently fall back to scanning every known template instead.

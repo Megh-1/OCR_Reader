@@ -95,10 +95,17 @@ BOTTOM_FIELDS = AWB_READER.bottom  # goods rows, charges, execution: the lower p
 SYSTEM_RULES = AWB_READER.rules
 
 
+def _requested_ids(reader: ReaderFields, only: Optional[list[str]]) -> list[str]:
+    ids = reader.ids if only is None else only
+    if not ids or len(set(ids)) != len(ids) or set(ids).difference(reader.ids):
+        raise ValueError("Select one or more unique fields from the reader schema")
+    return ids
+
+
 def build_prompt(layer_text: Optional[str] = None, only: Optional[list[str]] = None, sharper: bool = False, part: Optional[str] = None,
                  reader: ReaderFields = AWB_READER) -> str:
     """The one question. `only` restricts it to the named fields (the second pass for missing ones); `layer_text` adds the page's embedded text."""
-    ids = only or reader.ids
+    ids = _requested_ids(reader, only)
     lines = [f'- "{fid}" ({label}): {reader.sharper[fid] if sharper and fid in reader.sharper else desc}' for fid, label, desc in reader.defs if fid in ids]
     text = (f"This image is the {part} part of the page; only the fields listed below can be in it.\n\n" if part else "") + reader.rules + "\n\nFields:\n" + "\n".join(lines) + (
         '\n\nAnswer with one JSON object whose keys are exactly the field ids above, each mapping to {"value": "...", "source_text": "..."}.'
@@ -112,14 +119,14 @@ def build_prompt(layer_text: Optional[str] = None, only: Optional[list[str]] = N
 def build_skeleton_prompt(only: Optional[list[str]] = None, reader: ReaderFields = AWB_READER) -> str:
     """The extraction wording OCR-specialised parsers (GLM-OCR) are trained on: 'output the information in this JSON format', with the
     field list as a skeleton. Short labels, no explanations; values only (no source_text)."""
-    ids = only or reader.ids
+    ids = _requested_ids(reader, only)
     skeleton = "{\n" + ",\n".join(f'  "{fid}": ""  // {label}' for fid, label, _d in reader.defs if fid in ids) + "\n}"
     return (f"Please output the information in the image in the following JSON format, copying each value exactly as printed on {reader.skeleton_noun} "
             'and leaving "" for a field that is not on the page:\n' + skeleton)
 
 
 def build_schema(only: Optional[list[str]] = None, reader: ReaderFields = AWB_READER) -> dict:
-    ids = only or reader.ids
+    ids = _requested_ids(reader, only)
     cell = {"type": "object", "properties": {"value": {"type": "string"}, "source_text": {"type": "string"}}, "required": ["value", "source_text"]}
     return {"type": "object", "properties": {fid: cell for fid in ids}, "required": list(ids)}
 
@@ -263,10 +270,13 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
               halves: bool = False, part: Optional[str] = None, skeleton: bool = False, reader: ReaderFields = AWB_READER) -> PageRead:
     """Read one page image with one engine. Never raises. `normalise`, `sharper`, `halves` are the measured variants (see docs/reader-results.md).
     `reader`: the document type's fields and wording (the default document type's when not given)."""
+    try:
+        ids = _requested_ids(reader, only)
+    except ValueError:
+        return PageRead(engine=spec.name, fields={}, ok=False, reason="invalid_field_selection")
     if halves and part is None and reader.bottom:
         return _read_with_halves(png, spec, layer_text=layer_text, only=only, max_long_edge=max_long_edge, transport=transport, normalise=normalise,
                                  sharper=sharper, reader=reader)
-    ids = list(only or reader.ids)
     result = PageRead(engine=spec.name, fields={fid: ReadField() for fid in reader.ids})
     t0 = time.time()
     try:

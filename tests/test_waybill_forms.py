@@ -65,7 +65,7 @@ def test_numbers_refuse_a_decimal_comma_and_words(value):
     assert not re.fullmatch(wf.NUMBER, value)
 
 
-@pytest.mark.parametrize("raw,expected", [("000-1234 5605", "000-1234 5605"), ("000 - 1234 5616", "000 - 1234 5616"), ("junk 000-12345620 x", "000-12345620")])
+@pytest.mark.parametrize("raw,expected", [("000-1234 5675", "000-1234 5675"), ("000 - 1234 5675", "000 - 1234 5675"), ("junk 000-12345675 x", "000-12345675")])
 def test_an_awb_number_is_found_in_a_box_that_holds_other_text(raw, expected):
     assert search(wf.AWB_FROM_BOX, raw) == expected
 

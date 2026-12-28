@@ -45,7 +45,7 @@ NUMBER = r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?$"
 # The first number in a cell that may print a prefix ("AS 500.00") or a unit ("76.00 K.") around it.
 FIRST_NUMBER = r"(\d[\d.,]*\d|\d)"
 AWB = r"^\d{3}-\d{8}$"
-AWB_FROM_BOX = r"(\d{3}\s*-?\s*\d{4}\s*\d{4})"  # "176-2757 2790", "205 - 6129 0526", "176-06480751"
+AWB_FROM_BOX = r"(\d{3}\s*-?\s*\d{4}\s*\d{4})"  # Synthetic examples: "000-1234 5605", "000 - 1234 5616", "000-12345620"
 AGENT_IATA = r"^[\d/\- ]{6,22}$"
 # "No value declared" for carriage or customs: NVD, N.V.D., N.V.D, and NCV / NVC, which real forms also print.
 DECLARED_VALUE = r"^N\.?[VC]\.?[DVC]\.?$"

@@ -2,6 +2,7 @@
 
 import logging
 import math
+from collections import Counter
 from functools import lru_cache
 from importlib.metadata import version
 from threading import Lock
@@ -12,6 +13,39 @@ from PIL import Image
 log = logging.getLogger(__name__)
 _lock = Lock()
 Word = tuple[str, tuple[float, float, float, float], float]
+
+# Per-process read outcomes. A configured backend does not prove the model answered: "unavailable" (engine never
+# loaded), "empty" (no words) and "failed" (inference error or invalid boxes) all hand the image to Tesseract.
+# Counts only, never page text. Guarded by _lock, like the engine itself.
+OUTCOMES = ("successful", "empty", "failed", "unavailable")
+SUMMARY_EVERY = 50  # log one aggregate line per this many attempted reads
+_counts: Counter[str] = Counter()
+
+
+def counters() -> dict[str, float]:
+    """Snapshot: attempted reads, each outcome, and the share that fell back to Tesseract."""
+    with _lock:
+        return _snapshot()
+
+
+def reset_counters() -> None:
+    with _lock:
+        _counts.clear()
+
+
+def _snapshot() -> dict[str, float]:
+    attempted = sum(_counts[o] for o in OUTCOMES)
+    fallback = attempted - _counts["successful"]
+    return {"attempted": attempted, **{o: _counts[o] for o in OUTCOMES},
+            "fallback_share": fallback / attempted if attempted else 0.0}
+
+
+def _record(outcome: str) -> None:
+    # Caller holds _lock.
+    _counts[outcome] += 1
+    snapshot = _snapshot()
+    if snapshot["attempted"] % SUMMARY_EVERY == 0:
+        log.info("PaddleOCR reads: %s", " ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in snapshot.items()))
 
 
 @lru_cache(maxsize=1)
@@ -66,11 +100,15 @@ def read(image: Image.Image) -> tuple[Word, ...]:
     with _lock:
         engine = _engine()
         if engine is None:
+            _record("unavailable")
             return ()
         try:
             bgr = np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
             rows, _ = engine(bgr, return_word_box=True)
-            return _words(rows or (), *image.size)
+            words = _words(rows or (), *image.size)
         except Exception as exc:
+            _record("failed")
             log.warning("PaddleOCR read failed (%s), retrying with Tesseract", type(exc).__name__)
             return ()
+        _record("successful" if words else "empty")
+        return words

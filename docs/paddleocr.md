@@ -1,10 +1,13 @@
 # Optional local PaddleOCR
 
 Keep `OCR_BACKEND=tesseract` for the pilot baseline. The experimental
-`paddleocr` setting uses PaddleOCR PP-OCRv4 detection and recognition
-weights packaged with RapidOCR 1.4.4, running on CPU with ONNX Runtime.
-The wheel includes the models. Inference needs no network, GPU or API key.
-The official PaddlePaddle runtime is not required.
+`paddleocr` setting uses the PaddleOCR PP-OCRv6 small detection and
+recognition weights (and a mobile text-direction classifier) packaged with
+RapidOCR 3.10.1, running on CPU with ONNX Runtime. The wheel includes the
+models. Inference needs no network, GPU or API key. The official
+PaddlePaddle runtime is not required. RapidOCR 1.4.4 (PP-OCRv4) was dropped
+because it does not install on Python 3.13, the image's Python; any accuracy
+or speed seen with it does not carry over to these weights.
 
 ## Try it on synthetic images
 

@@ -1,6 +1,7 @@
 """Aggregate PaddleOCR read counters: every attempt lands in exactly one outcome, fallbacks are visible, no page text is logged."""
 
 import logging
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -14,8 +15,10 @@ def box(x: int) -> list[list[int]]:
 
 
 IMAGE = Image.new("RGB", (200, 100), "white")
-GOOD = [[box(0), "SECRET", 0.9, [box(0)], ["SECRET"], [0.9]]]
-INVALID = [[box(0), "SECRET", float("nan"), [], [], []]]
+# RapidOCR 3.x output: one text per line, and per line its words as (word, score, quadrilateral).
+GOOD = SimpleNamespace(txts=("SECRET",), word_results=((("SECRET", 0.9, box(0)),),))
+INVALID = SimpleNamespace(txts=("SECRET",), word_results=((("SECRET", float("nan"), box(0)),),))
+EMPTY = SimpleNamespace(txts=None, word_results=(("", 1.0, None),))
 
 
 @pytest.fixture(autouse=True)
@@ -27,14 +30,14 @@ def clean():
     paddle_ocr.reset_counters()
 
 
-def engine_returning(rows) -> Mock:
-    return Mock(return_value=(rows, None))
+def engine_returning(output) -> Mock:
+    return Mock(return_value=output)
 
 
 def test_each_outcome_is_counted_once(monkeypatch):
     outcomes = [
         engine_returning(GOOD),
-        engine_returning(None),
+        engine_returning(EMPTY),
         engine_returning(INVALID),
         Mock(side_effect=RuntimeError("SECRET")),
         None,

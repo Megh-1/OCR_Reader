@@ -32,3 +32,4 @@ A web application for an airline's cargo team: upload AWBs (PDF, scan, phone pho
 * OMP_THREAD_LIMIT=1 for Tesseract in containers (runtime.configure_tesseract does it).
 * PDF invisible text (render mode 3) is OCR output, not a real text layer.
 * tests/fixtures/ and data/ hold real documents: never commit them.
+* A branch built on another open PR's branch targets that branch, not main; CI's pr-stack job (scripts/check_pr_stack.py) fails otherwise.

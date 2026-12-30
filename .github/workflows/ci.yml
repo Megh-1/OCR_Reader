@@ -79,6 +79,25 @@ jobs:
       - name: Tests
         run: python -m pytest -q -p no:cacheprovider -rfs --durations=15
 
+  # An open PR that carries another open PR's commits must be stacked on it (scripts/check_pr_stack.py).
+  pr-stack:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Fetch every open PR head
+        run: git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/remotes/pr/*'
+      - name: Check this PR is stacked on any open PR it contains
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_pr_stack.py --repo "${{ github.repository }}" --pr ${{ github.event.pull_request.number }}
+
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

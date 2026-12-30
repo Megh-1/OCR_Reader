@@ -15,6 +15,9 @@ that hangs is then only cut off by a timer thread, so prefer the default worker
 
 The scheduler is on because retry intervals are implemented by it: without it a
 retried job with a delay would never be requeued.
+
+Each job resets the PaddleOCR read counters and logs them when it ends (counts only), because a
+forked child's in-process counters would otherwise be lost with it.
 """
 
 import argparse
@@ -24,9 +27,35 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from rq import SimpleWorker, Worker
+from rq.executions import Execution
+from rq.job import Job
+from rq.queue import Queue
+from rq.worker import BaseWorker
 
 from app.job_queue import get_queue
+from app.modules import paddle_ocr
 from app.runtime import configure_logging, configure_tesseract
+
+
+class _PaddleCountsPerJob(BaseWorker):
+    """Per-job PaddleOCR counters. perform_job runs in the forked child (Worker) or in-process (SimpleWorker), so
+    resetting first makes the line one job's reads either way. A mixin on BaseWorker: Worker and SimpleWorker are
+    siblings in RQ 3, and each must keep its own execute_job (fork or not)."""
+
+    def perform_job(self, job: Job, queue: Queue, execution: Execution) -> bool:
+        paddle_ocr.reset_counters()
+        try:
+            return super().perform_job(job, queue, execution)
+        finally:
+            paddle_ocr.log_summary(f"job {job.id}")
+
+
+class PaddleCountsWorker(_PaddleCountsPerJob, Worker):
+    pass
+
+
+class PaddleCountsSimpleWorker(_PaddleCountsPerJob, SimpleWorker):
+    pass
 
 
 def main() -> None:
@@ -41,7 +70,7 @@ def main() -> None:
     configure_logging()
 
     queue = get_queue()
-    worker_class = Worker if hasattr(os, "fork") else SimpleWorker
+    worker_class = PaddleCountsWorker if hasattr(os, "fork") else PaddleCountsSimpleWorker
     worker_class([queue], connection=queue.connection).work(burst=args.burst, with_scheduler=True)
 
 

@@ -35,6 +35,11 @@ installed. Set the build argument back to 0 on the next rebuild to remove it.
   reads fall back to Tesseract for that image. Initialization failures are
   cached until restart. The run metadata records the requested backend.
   Check startup/read warnings and run the smoke test before benchmarking.
+  Each process counts attempted, successful, empty, failed and unavailable
+  reads (`paddle_ocr.counters()`) and logs the counts and fallback share
+  every 50 reads. A configured backend does not prove the model answered.
+  The batch worker forks a child per job, so it resets the counts at the start
+  of each job and logs that job's line when it ends (`PaddleOCR reads (job ...)`).
 - Each read contributes at most one OCR result. Confidence is scaled to
   0–100 and is uncalibrated. Scans using this setting require human checks
   even after fallback or prior template trust. The deployed auto share for

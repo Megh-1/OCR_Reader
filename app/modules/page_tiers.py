@@ -20,10 +20,10 @@ A blank value is never auto. With no second reader at all (one page engine and n
 from __future__ import annotations
 
 from dataclasses import dataclass, field as dc_field
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Sequence
 
 from app import config
-from app.modules import eligibility, validators
+from app.modules import eligibility, label_rules, validators
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import Association, PageLayout
 from app.modules.grounding import PageText
@@ -55,22 +55,66 @@ class TieredField:
 TEMPLATE_BOX_MAY_REPLACE = frozenset({"label_not_found", "value_not_under_label", "no_page_words"})
 
 
+def _validate(template, values: Mapping[str, str]):
+    return validate_fields(template, {
+        f.id: FieldExtractionResult(field_id=f.id, raw_text=values.get(f.id, "") or "", word_confidences=[], aggregate_confidence=100.0, psm_used=0, source="page")
+        for f in template.fields})
+
+
+def _fails_own_rule(summary) -> set[str]:
+    """Fields whose value fails a rule about that field alone: its format, check digit or validator type, or a check that reads only it (the
+    ISO 4217 list). A failed check between fields does not say which of them is wrong, so it counts for none."""
+    out = {fid for fid, r in summary.flagged.items() if any(not x.startswith("cross_check_failed") for x in r.reasons)}
+    return out | {o.fields[0] for o in summary.checks if o.status == "failed" and len(set(o.fields)) == 1}
+
+
+def _take_second_reader(template, values: dict[str, str], others: Mapping[str, Mapping[str, str]], page_engines) -> dict[str, str]:
+    """SECOND_READER_FALLBACK: {field id: engine} for the values replaced in `values` (in place). Only a non-blank primary value that fails its
+    own rule is replaced, by the first page engine with a non-blank value that passes it."""
+    taken: dict[str, str] = {}
+    failing = {fid for fid in _fails_own_rule(_validate(template, values)) if values.get(fid, "").strip()}
+    for name in page_engines if failing else ():
+        read = others[name]
+        bad = _fails_own_rule(_validate(template, read))
+        for fid in sorted(failing - set(taken)):
+            if (read.get(fid) or "").strip() and fid not in bad:
+                values[fid], taken[fid] = read[fid], name
+    return taken
+
+
 def tier_fields(
     template, primary: Mapping[str, tuple[str, str]], primary_engine: str, others: Mapping[str, Mapping[str, str]], page: PageText,
     layout: Optional[PageLayout] = None, boxes: Optional[Mapping[str, list]] = None, scan=None, template_reader: Optional[str] = None,
+    page_engines: Sequence[str] = (),
 ) -> dict[str, TieredField]:
     """`primary`: {field id: (value, source_text)}; `others`: {engine name: {field id: value}} for the second readers (page engines and/or a
     crop engine). `template` is anything with .fields and .checks (a TemplateOut or the seed's TemplateIn). `layout` is the page's words with
     their headings (without it nothing can be auto); `boxes` the matched template's field boxes on the same image. `scan` is the matched
     template's box_assign.TemplateScan of the page and `template_reader` the name its read has in `others` (TEMPLATE_COMBINE and
-    TEMPLATE_BOX_ASSOCIATION, config.py)."""
-    extractions = {
-        f.id: FieldExtractionResult(field_id=f.id, raw_text=primary.get(f.id, ("", ""))[0], word_confidences=[], aggregate_confidence=100.0, psm_used=0, source="page")
-        for f in template.fields
-    }
-    summary = validate_fields(template, extractions)
-    rule_findings = {fid: r.reasons for fid, r in summary.flagged.items()}
-    check_confirmed = eligibility.confirmed_by_checks(summary.checks, rule_findings)
+    TEMPLATE_BOX_ASSOCIATION, config.py). `page_engines` names the other page engines in `others` (SECOND_READER_FALLBACK)."""
+    values = {f.id: primary.get(f.id, ("", ""))[0] or "" for f in template.fields}
+    completed: frozenset[str] = frozenset()
+    if config.LABEL_RULES:  # every reader's values say the same thing about a field before they are compared (docs/label-rules.md)
+        printed = others.get(template_reader or "", {}) if scan is not None and scan.layer.source == "text_layer" else {}
+        values, completed = label_rules.complete(template, values, printed)
+        others = {name: label_rules.apply(template, vals) for name, vals in others.items()}
+    before = _validate(template, values) if config.SECOND_READER_FALLBACK else None
+    taken = _take_second_reader(template, values, others, [n for n in page_engines if n in others]) if config.SECOND_READER_FALLBACK else {}
+    if config.TEXT_LAYER_FORMATTING and scan is not None and scan.layer.source == "text_layer" and template_reader in others:
+        box_text = {f.id: (others[template_reader].get(f.id) or "").strip() for f in template.fields}
+        box_fails = _fails_own_rule(_validate(template, box_text))
+        for f in template.fields:
+            kind = validators.comparison_kind(getattr(f, "validator", None), getattr(f, "compare_as", "text"))
+            if box_text[f.id] and box_text[f.id] != values[f.id] and f.id not in box_fails and validators.same_after_normalising(kind, box_text[f.id], values[f.id]):
+                values[f.id] = box_text[f.id]
+    contract_review = label_rules.review_reasons(template, values, page.layer or page.ocr)
+    summary = _validate(template, values)
+    rule_findings = {fid: list(r.reasons) for fid, r in summary.flagged.items()}
+    if taken:  # a value taken from the second reader clears no finding on another field, and its passing a check confirms no other field
+        for fid, r in before.flagged.items():
+            if fid not in taken:
+                rule_findings[fid] = list(dict.fromkeys([*rule_findings.get(fid, []), *r.reasons]))
+    check_confirmed = eligibility.confirmed_by_checks([o for o in summary.checks if not set(o.fields) & set(taken)], rule_findings)
     out: dict[str, TieredField] = {}
     use_scan = scan is not None and config.TEMPLATE_COMBINE and template_reader is not None and template_reader in others
     template_findings: dict[str, list[str]] = {}
@@ -81,8 +125,9 @@ def tier_fields(
             f.id: FieldExtractionResult(field_id=f.id, raw_text=others[template_reader].get(f.id, ""), word_confidences=[], aggregate_confidence=100.0,
                                         psm_used=0, source="page") for f in template.fields}).flagged.items()}
     for f in template.fields:
-        value, source = primary.get(f.id, ("", ""))
-        grounded = bool(value.strip()) and page.grounded(value)
+        value, source = values[f.id], primary.get(f.id, ("", ""))[1]
+        items = label_rules.items(template, f.id, value)  # a list (every HS code) is on the page when each item is
+        grounded = bool(value.strip()) and all(page.grounded(i) for i in items)
         # Same value: the scorer's comparison, or the same after normalising formatting for this kind of value (validators.comparable).
         compare_as = getattr(f, "compare_as", "text")
         kind = validators.comparison_kind(getattr(f, "validator", None), compare_as)
@@ -119,7 +164,10 @@ def tier_fields(
             agreed = False
         else:
             agreed = None
-        association = layout.associate(f.id, value, (boxes or {}).get(f.id)) if layout is not None and value.strip() else None
+        association = None
+        if layout is not None and value.strip():
+            found = [layout.associate(f.id, i, (boxes or {}).get(f.id)) for i in items]
+            association = next((a for a in found if not a.confirmed), found[0])
         if (config.TEMPLATE_BOX_ASSOCIATION and in_box and scan.anchors_passed and scan.aligned and f.id not in scan.registered
                 and (association is None or (not association.confirmed and association.reason in TEMPLATE_BOX_MAY_REPLACE))):
             association = Association("confirmed", None, label="template box", label_box=list(region.drawn_box),
@@ -138,6 +186,15 @@ def tier_fields(
             tier = "spot_check"
         else:
             tier = "auto"
+        engines = [primary_engine, *same]
+        if f.id in taken:  # the primary engine read something else, so the readers disagree whoever else gave this value
+            agreed, tier, engines = False, "review", [taken[f.id], *(n for n in same if n != taken[f.id])]
+            reasons = [*dict.fromkeys([*rules, "second_reader_used"])]
+        if f.id in completed and tier == "auto":  # put together from another field's text: no reader gave this value for this field
+            tier, reasons = "spot_check", ["completed_by_label_rule"]
+        if f.id in contract_review and tier == "auto":
+            # Even unanimous readers may answer a different question from the approved labels.
+            tier, reasons = "spot_check", [contract_review[f.id]]
         if text_wins is not None:
             value, tier = text_wins, "review"
             grounded = page.grounded(value)
@@ -147,7 +204,7 @@ def tier_fields(
             template_box = {"drawn_box": list(region.drawn_box), "grown_box": list(region.grown_box) if region.grown_box else None,
                             "word_boxes": [list(b) for b in region.word_boxes], "flags": sorted(region.flags), "in_box": in_box}
         out[f.id] = TieredField(
-            field_id=f.id, value=value, source_text=source, engines=[primary_engine, *same], grounded=grounded, agreed=agreed, tier=tier,
+            field_id=f.id, value=value, source_text=source, engines=engines, grounded=grounded, agreed=agreed, tier=tier,
             reasons=reasons, association=association, template_box=template_box,
         )
     return out

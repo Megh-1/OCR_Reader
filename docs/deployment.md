@@ -74,6 +74,10 @@ Set in `deploy/pilot.env` (copy `deploy/pilot.env.example`; the real file is git
 | `TEMPLATE_COMBINE` | | `1` | compare the page engines' values with the template's box text on a matched page |
 | `TEMPLATE_BOX_ASSOCIATION` | | `1` | a value equal to its template box's text counts as under its field when the printed label is not found |
 | `TEMPLATE_HINT_FALLBACK` | | `1` | a page that fails the template chosen at upload, and that the page engines cannot read, is identified again instead of refused (it stays marked "set aside"). A chosen template that does not exist is always refused (`unknown_type_hint`) |
+| `TEXT_LAYER_FORMATTING` | | `0` | on text-layer pages, keep the printed characters when they differ from the engine's value in formatting only ([error-levers.md](error-levers.md)) |
+| `SECOND_READER_FALLBACK` | | `0` | keep the second page engine's value when the first one's fails the field's own rule and the second one's passes; such a value always goes to review ([error-levers.md](error-levers.md)) |
+| `LABEL_RULES` | | `0` | [Flight, carrier and typography rules](label-rules.md). Retains the description and single-code contract. |
+| `EXPAND_GOODS_CELL` | | `0` | With LABEL_RULES enabled, ask for the entire goods cell and every HS code. Both fields require human review. |
 | `BATCH_RETRY_INTERVALS` | | `30,120,600,1800` | seconds between attempts at a document; also how long a model-server outage is waited out (below) |
 | `WORKER_REPLICAS` | | `2` | number of worker containers |
 | `INTEGRATION_API_ENABLED` | | `1` | the client API under `/api/v1` ([integration-guide.md](integration-guide.md)) |

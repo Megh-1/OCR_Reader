@@ -25,6 +25,7 @@ from typing import Optional
 import httpx
 from PIL import Image
 
+from app.modules.label_rules import active_rules
 from app.modules.vlm_reader.engines import EngineSpec
 from app.schemas import document_types
 from app.schemas.document_types import DocumentType
@@ -64,12 +65,14 @@ class ReaderFields:
         return ids[ids.index(self.split):] if self.split in ids else []
 
 
-def reader_fields(fields, document_type: DocumentType) -> ReaderFields:
-    """The page read of `document_type` over the template `fields` that carry a `reader` setting (dicts of FieldReader or template models)."""
+def reader_fields(fields, document_type: DocumentType, label_rules: bool = False) -> ReaderFields:
+    """The page read of `document_type` over the template `fields` that carry a `reader` setting (dicts of FieldReader or template models).
+    `label_rules` (config.LABEL_RULES) asks for the fields with an output rule in that rule's words (docs/label-rules.md)."""
     readers = [(f.id, f.reader) for f in fields if getattr(f, "reader", None) is not None]
+    ruled = {fid: r.reader for fid, r in active_rules(document_type).items()} if label_rules else {}
     return ReaderFields(
-        defs=tuple((fid, r.label, r.description) for fid, r in readers),
-        sharper={fid: r.sharper for fid, r in readers if r.sharper},
+        defs=tuple((fid, r.label, ruled.get(fid, r.description)) for fid, r in readers),
+        sharper={fid: r.sharper for fid, r in readers if r.sharper and fid not in ruled},
         rules=document_type.reader_rules, skeleton_noun=document_type.skeleton_noun, schema_name=document_type.schema_name,
         checks=document_type.checks, split=document_type.halves_split,
         amounts=frozenset(f.id for f in fields if getattr(f, "compare_as", "text") == "amount"),

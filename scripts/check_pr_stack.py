@@ -8,6 +8,10 @@ Q's head must also be reachable from B (P targets Q's branch or a branch stacked
 A base that has moved since P was branched (B's tip is not an ancestor of P's head) is reported as a warning: P needs
 updating from its base, but its diff is still its own.
 
+The rule is also checked the other way: an open PR that contains P's commits but is not stacked on P is reported on P
+as a warning. That catches the upper PR being opened first, when its own check had no lower PR to compare against. It
+is a warning because the mistake is in the other PR, and that PR fails when it next runs.
+
 Usage:
     python scripts/check_pr_stack.py            # every open PR (a local audit)
     python scripts/check_pr_stack.py --pr 31    # one PR (what CI runs)
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -76,6 +81,13 @@ def open_pull_requests(repo: str | None) -> list[PullRequest]:
     ]
 
 
+def mis_stacked(upper: PullRequest, lower: PullRequest) -> bool:
+    """True when `upper` contains `lower`'s head commit but its base does not: upper's diff repeats lower's."""
+    return is_ancestor(lower.head_sha, upper.head_sha) and not is_ancestor(
+        lower.head_sha, base_sha(upper)
+    )
+
+
 def check(pr: PullRequest, others: list[PullRequest]) -> tuple[list[str], list[str]]:
     """(errors, warnings) for one pull request."""
     errors: list[str] = []
@@ -84,11 +96,15 @@ def check(pr: PullRequest, others: list[PullRequest]) -> tuple[list[str], list[s
     for q in others:
         if q.number == pr.number or q.head_sha == pr.head_sha:
             continue
-        # q's work is inside pr's branch but not inside pr's base: pr's diff repeats q.
-        if is_ancestor(q.head_sha, pr.head_sha) and not is_ancestor(q.head_sha, base):
+        if mis_stacked(pr, q):
             errors.append(
                 f"#{pr.number} ({pr.head_ref} -> {pr.base_ref}) contains the commits of open #{q.number} ({q.head_ref}); "
                 f"target {q.head_ref} (or a branch stacked on it) instead of {pr.base_ref}"
+            )
+        elif mis_stacked(q, pr):
+            warnings.append(
+                f"open #{q.number} ({q.head_ref} -> {q.base_ref}) contains this PR's commits but is not stacked on it; "
+                f"#{q.number} should target {pr.head_ref}"
             )
     if not is_ancestor(base, pr.head_sha):
         warnings.append(
@@ -111,13 +127,21 @@ def main() -> int:
         print(f"#{args.pr} is not an open pull request; nothing to check")
         return 0
     errors: list[str] = []
+    warnings_seen: list[str] = []
     for pr in targets:
         found, warned = check(pr, prs)
         errors += found
         for w in warned:
             print(f"warning: {w}")
+        warnings_seen += warned
     for e in errors:
         print(f"error: {e}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # Annotations put the finding on the PR's checks summary, not only in the job log.
+        for w in warnings_seen:
+            print(f"::warning title=PR stack::{w}")
+        for e in errors:
+            print(f"::error title=PR stack::{e}")
     if not errors:
         print(
             f"stack ok: {len(targets)} pull request(s) checked against {len(prs)} open"

@@ -1,0 +1,32 @@
+# Fails a pull request that carries another open pull request's commits without being stacked on it
+# (scripts/check_pr_stack.py). Its own workflow, not a job in ci.yml: it must also run when a PR's base branch is
+# changed (`edited`), and that must not rerun the whole test suite on every title edit.
+
+name: PR stack
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-stack-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Fetch every branch and open PR head
+        run: git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/remotes/pr/*'
+      - name: Check this PR is stacked on any open PR it contains
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_pr_stack.py --repo "${{ github.repository }}" --pr ${{ github.event.pull_request.number }}

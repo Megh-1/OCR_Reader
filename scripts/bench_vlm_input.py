@@ -30,6 +30,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -182,8 +183,12 @@ def check_mode(docs: dict, mode: str) -> None:
         raise RuntimeError(f"run asked for {mode!r} but these documents record another input mode (None = not recorded): {wrong}. Stop any other workers and APIs, then rerun.")
 
 
-def run_mode(mode: str, files: list[Path], slot: int, workers: int, warmup: bool, timeout_s: float = 3600) -> dict:
+def run_mode(mode: str, files: list[Path], slot: int, workers: int, warmup: bool, timeout_s: float = 3600, trace: tuple | None = None) -> dict:
+    """`trace`: (kinds, labels) of the verified DEV set to also run the read trace (app/modules/read_trace.py). Its page records live in a
+    temporary directory removed when this returns; only trace_report's counts are kept."""
     from run_eval_real import batch_status, post_batch
+
+    trace_dir = tempfile.TemporaryDirectory(prefix="idp-trace-") if trace else None
 
     port = 8200 + slot
     if port_in_use(port):  # otherwise this run would talk to whatever is already there, in whatever mode it was started
@@ -192,6 +197,7 @@ def run_mode(mode: str, files: list[Path], slot: int, workers: int, warmup: bool
     env = {**os.environ, **{k: os.environ.get(k, v) for k, v in SETTING_DEFAULTS.items()}, "READER_VLM_INPUT": mode, "REDIS_URL": f"{redis_base}/{slot + 1}", "PYTHONUNBUFFERED": "1",
            "BATCH_QUEUE_NAME": f"idp-bench-{uuid.uuid4().hex[:8]}",  # jobs and workers left from an earlier run cannot reach this one
            "AUTH_DISABLED": "1"}  # a private API on 127.0.0.1, started and stopped by this script
+    env["READ_TRACE_DIR"] = trace_dir.name if trace_dir else ""  # never inherited: only --trace turns the observer on
     procs = [subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)], cwd=ROOT, env=env)]
     procs += [subprocess.Popen([sys.executable, "-m", "app.worker"], cwd=ROOT, env=env) for _ in range(workers)]
     api = f"http://127.0.0.1:{port}"
@@ -229,10 +235,22 @@ def run_mode(mode: str, files: list[Path], slot: int, workers: int, warmup: bool
         batch_seconds = round(time.time() - t0, 1)
         docs = collect(api, status)
         check_mode(docs, mode)
-        return {"mode": mode, "batch_seconds": batch_seconds, "docs": docs}
+        out = {"mode": mode, "batch_seconds": batch_seconds, "docs": docs}
+        if trace_dir:
+            import trace_report
+
+            for p in procs:  # every page record is written before its page is saved; stop the workers before reading
+                p.terminate()
+            for p in procs:
+                p.wait(timeout=60)
+            out["trace"] = trace_report.report(trace_report.load(Path(trace_dir.name)), status, *trace)
+            out["trace"]["health"] = trace_report.healthy(out["trace"])
+        return out
     finally:
         for p in procs:
             p.terminate()
+        if trace_dir:
+            trace_dir.cleanup()
 
 
 # ----- summaries (pure functions, tested) -----------------------------------------------------------------------------------------------------------------
@@ -344,6 +362,8 @@ def main() -> int:
     ap.add_argument("--timeout-min", type=float, default=60, help="give up on one mode's run after this long")
     ap.add_argument("--docs", default="", help="comma-separated doc ids: only these (a quick smoke run before the real one; its numbers are not a result)")
     ap.add_argument("--out-dir", type=Path, default=RESULTS / "vlm_input")
+    ap.add_argument("--trace", action="store_true",
+                    help="DEV only: also run the read trace (app/modules/read_trace.py) and keep its counts in each run's JSON")
     from scripts import template_switches
 
     template_switches.add_option(ap)
@@ -374,13 +394,25 @@ def main() -> int:
             return 1
     files = [root / m["file"] for m in manifest]
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    trace = None
+    if args.trace:
+        if args.set != "dev" or wanted:
+            print("PROBLEM: --trace counts every verified DEV target, so it needs --set dev and no --docs")
+            return 1
+        from score_real import load_split
+
+        _m, trace_labels, verified = load_split("dev")
+        if not verified:
+            print("PROBLEM: --trace scores only verified DEV labels")
+            return 1
+        trace = ({m["doc_id"]: m["kind"] for m in manifest}, trace_labels)
 
     runs: list[dict] = []
     slot = 0
     for rep in range(args.repeats):
         for mode in order_for(modes, rep):
             print(f"repeat {rep + 1}/{args.repeats}: {mode} ...", flush=True)
-            run = run_mode(mode, files, slot, args.workers, args.warmup, args.timeout_min * 60)
+            run = run_mode(mode, files, slot, args.workers, args.warmup, args.timeout_min * 60, trace)
             run["repeat"] = rep + 1
             run["template_switches"] = switches  # the API and workers above were started with these (template_switches.apply)
             runs.append(run)

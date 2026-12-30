@@ -40,12 +40,26 @@ def _snapshot() -> dict[str, float]:
             "fallback_share": fallback / attempted if attempted else 0.0}
 
 
+def _format(snapshot: dict[str, float]) -> str:
+    return " ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in snapshot.items())
+
+
+def log_summary(scope: str) -> None:
+    """One INFO line with the counts so far, if anything was attempted. RQ's default worker forks a child per job, so
+    the child's counters die with it and the every-SUMMARY_EVERY line never fires there: app/worker.py calls this at
+    the end of each job instead. `scope` must not carry page text or file names (a job id is fine)."""
+    with _lock:
+        snapshot = _snapshot()
+    if snapshot["attempted"]:
+        log.info("PaddleOCR reads (%s): %s", scope, _format(snapshot))
+
+
 def _record(outcome: str) -> None:
     # Caller holds _lock.
     _counts[outcome] += 1
     snapshot = _snapshot()
     if snapshot["attempted"] % SUMMARY_EVERY == 0:
-        log.info("PaddleOCR reads: %s", " ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in snapshot.items()))
+        log.info("PaddleOCR reads: %s", _format(snapshot))
 
 
 # Pinned: the word-box output (RapidOCROutput.word_results) and the bundled model set change between releases.

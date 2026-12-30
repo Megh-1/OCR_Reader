@@ -243,8 +243,11 @@ def run_mode(mode: str, files: list[Path], slot: int, workers: int, warmup: bool
                 p.terminate()
             for p in procs:
                 p.wait(timeout=60)
-            out["trace"] = trace_report.report(trace_report.load(Path(trace_dir.name)), status, *trace)
-            out["trace"]["health"] = trace_report.healthy(out["trace"])
+            try:
+                out["trace"] = trace_report.report(trace_report.load(Path(trace_dir.name)), status, *trace)
+                out["trace"]["health"] = trace_report.healthy(out["trace"])
+            except Exception as exc:  # noqa: BLE001 - a broken trace must not discard the run's reads; the type name only, never a value
+                out["trace"] = {"error": type(exc).__name__, "health": ["trace report failed"]}
         return out
     finally:
         for p in procs:

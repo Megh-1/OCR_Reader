@@ -1,0 +1,95 @@
+# Fixes from the DEV error analysis
+
+Measured 2026-12-20 on the DEV replay: configuration B, half-page reads off, the saved Qwen3-VL and GLM-OCR reads, the template reader
+run in-process. 8 documents, 264 fields, counts only. **The local DEV labels are not verified.** Each change is off by default.
+
+Baseline: 230 right, 100 auto, 0 wrong at auto (digital 124 / 81 / 0, scan 106 / 19 / 0).
+
+## 1. A template for the form of DEV document 10 (`air_waybill_acn`)
+
+**Cause.** Document 10 matched `air_waybill`, whose boxes were cut around the typed values of another print of the form.
+
+* *Boxes:* on this form the cargo row sits 1.2% of the page lower, and amounts are right-aligned in wider cells, 4-9% further right. The
+  boxes missed them.
+* *Registration made it worse:* it moves boxes to where typed words are and counts every word of the text layer as typed. This PDF carries
+  its printed headings as text too (635 words, against 158 on the other), so the cargo row moved up 3.5% onto the column headings, and
+  `prepaid_weight_charge` moved up onto the totals row and read the piece count. Configuration B then preferred that text over a correct
+  engine value.
+* *Alignment* was not the cause: the printed labels fitted.
+
+**Fix.** Its own template: every box is a printed cell, from the lines the PDF draws and the cells' headings, as in `air_waybill_bkk`. The
+landmarks are words of known IATA headings only. It is recognised by "(Air Consignment note)", which scored 67 on this form and 0-37 on the
+other seven DEV pages; `air_waybill` yields to it when both pass.
+
+| digital, 132 fields | right | auto | wrong at auto | template reader alone |
+|---|---|---|---|---|
+| before | 124 | 81 | 0 | 112 |
+| with `air_waybill_acn` | **128** | **84** | 0 | 130 |
+
+Fixed: `prepaid_weight_charge` (right again, and now auto), `declared_value_carriage`, `declared_value_customs`, `flight_date`. Broken: none.
+Every other DEV document keeps its template.
+
+**Switch:** the template is optional. `seed_templates.py` writes it only when named: `--only air_waybill,air_waybill_routing,air_waybill_bkk,air_waybill_acn`.
+
+**Limits.** The form was seen on one DEV document, the one it was built on. How it reads another document of this form is not known.
+
+**Tried and dropped:** leaving heading words out of registration. It changed nothing on DEV once the form had its template, and lost 18 right
+fields on the synthetic demo_50 digital pages (608 -> 590 of 792).
+
+## 2. Whose characters are kept: two levers (`app/modules/page_tiers.py`)
+
+* **`TEXT_LAYER_FORMATTING`**: on a text-layer page, when the template's box text and the engine's value are the same apart from formatting
+  (`validators.same_after_normalising`: case, punctuation, spaces, number and date notation), the printed characters are the value. A real
+  difference is untouched, and box text that fails the field's own rule is not taken.
+* **`SECOND_READER_FALLBACK`**: when the primary engine's value fails the field's own rule (format, check digit, validator type, or a check
+  on that field alone) and another page engine's value passes it, that value is kept. It is **always `review`** (`second_reader_used`): the
+  readers disagree. It also clears no finding on another field and confirms no other field through a cross-check.
+
+Both run before the tier decision, so every rule and check sees the value that is kept. Fixes and breaks over all 264 fields:
+
+| on top of configuration B | right | auto | wrong at auto | fixes | breaks |
+|---|---|---|---|---|---|
+| nothing | 230 | 100 | 0 | | |
+| `TEXT_LAYER_FORMATTING` | 232 | 102 | 0 | 2 | 0 |
+| `SECOND_READER_FALLBACK` | 234 | 100 | 0 | 4 | 0 |
+| both | 236 | 102 | 0 | 6 | 0 |
+| **both, with `air_waybill_acn`** | **239** | **105** | 0 | 5 (one is already fixed by the template) | 0 |
+
+Fixed by formatting: `accounting_information`, `shipper_name` (digital). Fixed by the second reader: `currency`, `hs_code`,
+`agent_iata_code` (scan), and `declared_value_customs` (digital) when the form has no template of its own.
+
+**Limits.** The levers were chosen on these same 8 documents, so confirm them on others.
+
+**Switches:** both default to `0` in app/config.py, `.env.example` and `deploy/`. Measuring scripts: `--template-config C` is B with the levers on.
+
+## 3. Verified DEV comparison and the goods contract
+
+At eae5dc8 the full GPU run recorded 233/264 correct with 0 wrong out of 98 automatic decisions for B_ACN.
+Old C scored 230/264 with 2 wrong out of 97, both HS codes. Each alternative second reader also approved
+three incorrect goods descriptions. All eight verified references use a single code and separate goods text.
+These aggregates cannot identify every individual reading error. Current C keeps the original goods definitions.
+See [label rules](label-rules.md) and rerun on the same verified DEV split.
+
+### Historical local replay before the verified comparison
+
+The following notes reflect the proposed expanded contract and earlier local labels only.
+
+The rules make 13 of the 264 DEV label rows out of date: all 8 `nature_of_goods`, 4 `hs_code` and 1 `first_carrier_code`. Labels come from
+people, so they were **not** changed; `data/eval_real/dev/relabel_label_rules.csv` (local) lists the rows to read again. Until then only
+the other 251 rows can be scored. With `air_waybill_acn`:
+
+| with `air_waybill_acn` | right of the 251 rows whose label is still valid | auto of those 251 | wrong at auto, all 264 rows |
+|---|---|---|---|
+| configuration B | 227 | 97 | 0 |
+| B and the label rules | 229 | 97 | 0 |
+| configuration C (B, both levers and the label rules) | **233** | **99** | 0 |
+
+On their own the rules fix `flight_date` and `accounting_information` (scan). They break no row whose label is still valid. Five rows that now
+score wrong (3 `nature_of_goods`, 2 `hs_code`) are all among the 13 to read again.
+
+A tariff-code list that a rule put together from the goods text is never `auto` (`completed_by_label_rule`). Without that cap one such list
+was approved: three codes, where the outdated label holds only the first.
+
+**Cost:** six fields go from auto to a person, all among those 13 rows (3 `nature_of_goods` on digital pages, 3 `hs_code`), because the saved
+engine reads were made with the old question: they hold only the description and, mostly, one code. The new question (`DocumentType.output_rules`) has **not been measured**: that needs a GPU run. On scans the whole
+goods text depends on it.

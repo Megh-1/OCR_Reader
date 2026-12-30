@@ -35,7 +35,7 @@ from app.modules.ingestion import extract_text_layers  # noqa: E402
 from app.utils.compare import values_agree  # noqa: E402
 
 EVAL = ROOT / "data" / "eval_real"
-AWB_TEMPLATES = {None, "air_waybill", "air_waybill_bkk", "air_waybill_routing"}
+AWB_TEMPLATES = {None, "air_waybill", "air_waybill_bkk", "air_waybill_routing", "air_waybill_acn"}
 KINDS = ("digital", "scan", "photo")
 
 

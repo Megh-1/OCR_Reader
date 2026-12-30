@@ -36,8 +36,8 @@ from app.models.text_layer import TextLayer, TextWord
 from app.modules.alignment import Alignment
 from app.modules.template_store import get_template_version
 from app import config
+from app.modules import label_rules, layer_registration
 from app.modules import paddle_ocr
-from app.modules import layer_registration
 from app.schemas import document_types
 from app.schemas.template import TemplateField, TemplateOut
 from app.utils.geometry import clamped_crop_box
@@ -468,8 +468,9 @@ def extract_fields_from_text_layer(
         words = page_layer.build(image_bytes, layer, image_rulings=image_bytes is not None)
         read = _assigned(fields, words, lambda field: extract_field_from_text_layer(layer, field), document_type=document_types.get(template.hints.base_schema))
     else:
+        words = None
         read = {field.id: extract_field_from_text_layer(layer, field) for field in fields if field.from_field is None}
-    return _apply_field_options(fields, read)
+    return label_rules.template_read(template, fields, read, _apply_field_options(fields, read), words)
 
 
 def _cell_reread(image_bytes: bytes):
@@ -530,12 +531,13 @@ def extract_fields(
         from app.modules import page_layer
 
         words = page_layer.build(image_bytes, None)
-        return _apply_field_options(fields, _assigned(fields, words, lambda field: extract_field(image, field), _cell_reread(image_bytes),
-                                                      document_type=document_types.get(template.hints.base_schema)))
+        read = _assigned(fields, words, lambda field: extract_field(image, field), _cell_reread(image_bytes),
+                         document_type=document_types.get(template.hints.base_schema))
+        return label_rules.template_read(template, fields, read, _apply_field_options(fields, read), words)
     with ThreadPoolExecutor(max_workers=FIELD_OCR_WORKERS) as pool:
         results = pool.map(lambda field: extract_field(image, field), to_read)
         read = {result.field_id: result for result in results}
-    return _apply_field_options(fields, read)
+    return label_rules.template_read(template, fields, read, _apply_field_options(fields, read))
 
 
 def template_scan(template: TemplateOut, image_bytes: bytes | None, text_layer: TextLayer | None, alignment: Alignment | None,

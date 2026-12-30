@@ -91,8 +91,15 @@ def create_template_version(session: Session, payload: TemplateIn, actor: str = 
         previous = latest.config.get("hints") or {}
         old_layout = previous.get("sample_layout")
         new_layout = payload.hints.sample_layout
+        # Boxes are stored in the sample's frame, so a version may not move to another frame. Opting a full-page
+        # template into the shape check (None -> "full") keeps the frame; dropping the check once on is refused too.
         if old_layout != new_layout and (old_layout or new_layout not in (None, "full")):
-            raise HTTPException(status_code=422, detail="Use a separate template name for a different sample layout")
+            if new_layout is None:
+                detail = (f"This template checks its {old_layout} sample layout; keep it, or use a separate template "
+                          "name for standard anchor matching")
+            else:
+                detail = "Use a separate template name for a different sample layout"
+            raise HTTPException(status_code=422, detail=detail)
     next_version = latest.version + 1 if latest else 1
     created_at = date.today()
 

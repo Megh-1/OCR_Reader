@@ -257,3 +257,36 @@ def test_even_confirmed_two_reader_agreement_on_crop_needs_a_person(page_mode, m
         schema.hints.sample_aspect_ratio = 1.25 if kind == "lower" else .625
         read = page_pipeline.read_page_first(b"", None, schema, None, b"")
         assert read.tiers["awb_number"].tier == tier
+
+
+def _version(name, kind):
+    body = layout(name, kind or "full")
+    if kind is None:  # standard anchor matching: no sample layout hint at all
+        body["hints"] = {"hint_only": True}
+    return body
+
+
+@pytest.mark.parametrize("old, new, status", [
+    ("full", "full", 201),   # same frame
+    (None, None, 201),
+    (None, "full", 201),     # opting a full-page template into the shape check keeps its frame
+    (None, "upper", 422),    # boxes would be read in another frame
+    ("full", "lower", 422),
+    ("upper", "lower", 422),
+    ("full", None, 422),     # dropping the shape check once it is on
+])
+def test_a_new_version_keeps_the_sample_frame(client, unique_doc_type, old, new, status):
+    assert client.post("/templates", json=_version(unique_doc_type, old)).status_code == 201
+    response = client.post("/templates", json=_version(unique_doc_type, new))
+    assert response.status_code == status
+    if status == 422:
+        detail = response.json()["detail"]
+        assert ("standard anchor matching" in detail) == (new is None)
+
+
+def test_a_refused_layout_change_saves_nothing(client, unique_doc_type):
+    assert client.post("/templates", json=_version(unique_doc_type, "upper")).status_code == 201
+    assert client.post("/templates", json=_version(unique_doc_type, "lower")).status_code == 422
+    latest = get_latest_template(unique_doc_type)
+    assert latest.version == 1 and latest.hints.sample_layout == "upper"
+

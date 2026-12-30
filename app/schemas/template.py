@@ -166,6 +166,17 @@ class TemplateHints(BaseModel):
     unaffected.
     """
 
+    # An explicit sample layout opts into shape checks before landmark registration.
+    # The sample frame is independent of the physical aspect used for perspective correction.
+    sample_layout: Optional[Literal["full", "upper", "lower", "crop"]] = None
+    sample_aspect_ratio: Optional[float] = PydField(default=None, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _layout_pair(self) -> "TemplateHints":
+        if (self.sample_layout is None) != (self.sample_aspect_ratio is None):
+            raise ValueError("Save the sample layout and its width/height together")
+        return self
+
     page_aspect_ratio: Optional[float] = PydField(default=None, gt=0.0)
     """
     True width/height of the physical page (e.g. 612/792 for US Letter).
@@ -361,6 +372,14 @@ class TemplateIn(BaseModel):
             raise ValueError("field id cannot be blank")
         seen: set[str] = set()
         problems = []
+        if self.hints.sample_layout:
+            centres = [(a.bbox[1] + a.bbox[3]) / 2 for a in self.anchors]
+            if max(centres) - min(centres) < 0.30:
+                problems.append("Draw anchors near the top and bottom of this sample, at least 30% of its height apart")
+            if any(a.match_threshold <= 0 for a in self.anchors):
+                problems.append("Layout anchors require a positive match threshold")
+            if not self.fields:
+                problems.append("Draw at least one field on the layout sample")
         if self.hints.min_anchors_matching is not None and self.hints.min_anchors_matching > len(self.anchors):
             problems.append(f"min_anchors_matching ({self.hints.min_anchors_matching}) is more than the {len(self.anchors)} anchors this template has")
         if self.template_id in self.hints.yields_to:

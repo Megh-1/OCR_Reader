@@ -61,14 +61,17 @@ def vlm_input_mode() -> str:
     return mode
 
 
-def prepare_page(page_bytes: bytes, text_layer) -> PagePrep:
+def prepare_page(page_bytes: bytes, text_layer, *, anchor_turn: Optional[int] = None) -> PagePrep:
     """Orientation fix and measurements for one page. Never raises: whatever fails leaves the page as it came."""
     text_native = text_layer is not None
     unchanged = OrientedPage(page_bytes, OrientationEstimate(0, 0.0, "skipped"), 0)
     prep = PagePrep(original_bytes=page_bytes, image_bytes=page_bytes, text_native=text_native, orientation=unchanged, quality={"flags": []})
     try:
         if not text_native and config.ORIENTATION_CORRECTION:
-            prep.orientation = correct_orientation(page_bytes, config.ORIENTATION_MIN_CONFIDENCE)
+            if anchor_turn is None:
+                prep.orientation = correct_orientation(page_bytes, config.ORIENTATION_MIN_CONFIDENCE)
+            else:
+                prep.orientation = correct_orientation(page_bytes, 0, OrientationEstimate(anchor_turn, 0, "anchors"))
             prep.image_bytes = prep.orientation.image_bytes
         if not text_native:
             prep.skew = estimate_skew_angle(np.array(Image.open(io.BytesIO(prep.image_bytes)).convert("L")))

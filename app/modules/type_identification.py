@@ -25,6 +25,7 @@ import pytesseract
 from PIL import Image
 from rapidfuzz import fuzz
 
+from app import config
 from app.config import ANCHOR_CROP_MARGIN_PX, ANCHOR_OFFSETS_PX, ANCHOR_RETRY_BAND
 from app.modules.alignment import Alignment, PageWord, fit_alignment, read_page_words
 from app.modules.template_store import get_latest_template, list_known_doc_types
@@ -44,6 +45,15 @@ class IdentificationResult:
     alignment: Optional[Alignment] = None
     # Templates whose anchors also all passed but which lost to a more specific one (see _most_specific).
     also_matched: list[str] = field(default_factory=list)
+
+
+def frame_fits(expected: float, ratio: float) -> bool:
+    return max(expected / ratio, ratio / expected) <= 1.12
+
+
+def reference_aspect(template: TemplateOut) -> Optional[float]:
+    hints = template.hints
+    return hints.sample_aspect_ratio or (hints.page_aspect_ratio if config.CHECK_PAGE_SHAPE else None)
 
 
 def _score_anchor(image: Image.Image, anchor: TemplateAnchor) -> float:
@@ -82,6 +92,7 @@ def _check_template(
     template stored it."""
     scores: dict[str, float] = {}
     matched = 0
+    verified_rows = []
     for anchor in template.anchors:
         if alignment is not None:
             anchor = anchor.model_copy(update={"bbox": alignment.map_box(anchor.bbox)})
@@ -90,6 +101,9 @@ def _check_template(
         # anchor.match_threshold is 0.0-1.0; fuzz.ratio is 0-100 - the *100 here is deliberate.
         if score >= anchor.match_threshold * 100:
             matched += 1
+            verified_rows.append((anchor.bbox[1] + anchor.bbox[3]) / 2)
+    if template.hints.sample_layout and (not verified_rows or max(verified_rows) - min(verified_rows) < 0.30):
+        return False, scores
     # every anchor, unless the template says that fewer are enough (TemplateHints.min_anchors_matching, never below 2)
     required = template.hints.min_anchors_matching or len(template.anchors)
     return matched >= min(required, len(template.anchors)), scores
@@ -162,6 +176,12 @@ def identify_document_type(image_bytes: bytes, type_hint: Optional[str] = None,
         return fit_alignment(template.landmarks, page_words)
 
     def check(template: TemplateOut) -> tuple[bool, dict[str, float], Optional[Alignment]]:
+        expected = reference_aspect(template)
+        if expected:
+            # Use the upright generic frame, before any fit to this template can stretch a crop.
+            ratio = image.width / image.height
+            if not frame_fits(expected, ratio):
+                return False, {}, None
         alignment = align(template)
         # Aligned boxes verify the page whenever an alignment exists, and Module 6 then reads with
         # the same ones - never "passed at the stored position, read at the moved one".

@@ -1,5 +1,6 @@
 import io
 import os
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -33,13 +34,19 @@ def box(x):
     return [[x, 10], [x + 20, 10], [x + 20, 30], [x, 30]]
 
 
+def output(*lines):
+    """RapidOCR 3.x output: each line is a list of (word, score, quadrilateral)."""
+    if not lines:
+        return SimpleNamespace(txts=None, word_results=(("", 1.0, None),))
+    return SimpleNamespace(txts=tuple(" ".join(w for w, _, _ in line) for line in lines), word_results=tuple(tuple(line) for line in lines))
+
+
 def field():
     return TemplateField(id="test", label="Test", bbox=(.1, .1, .5, .5), data_type="string", confidence_floor=.75)
 
 
 def test_word_geometry_confidence_and_cached_grounding(monkeypatch):
-    rows = [[box(0), "A B", .9, [box(20), box(80)], ["A", "B"], [.8, .9]]]
-    engine = Mock(return_value=(rows, None))
+    engine = Mock(return_value=output([("A", .8, box(20)), ("B", .9, box(80))]))
     monkeypatch.setattr(paddle_ocr, "_engine", lambda: engine)
     assert locate.page_words_with_confidence(page()) == (
         ("A", (.1, .1, .2, .3), 80), ("B", (.4, .1, .5, .3), 90))
@@ -62,8 +69,8 @@ def test_fallback_is_one_tesseract_read_per_page(monkeypatch, failure, caplog):
     if failure == "missing":
         monkeypatch.setattr(paddle_ocr, "version", Mock(side_effect=ImportError("SECRET")))
     else:
-        rows = [[box(0), "SECRET", float("nan"), [], [], []]] if failure == "invalid" else None
-        engine = Mock(return_value=(rows, None), side_effect=RuntimeError("SECRET") if failure == "error" else None)
+        result = output([("SECRET", float("nan"), box(0))]) if failure == "invalid" else output()
+        engine = Mock(return_value=result, side_effect=RuntimeError("SECRET") if failure == "error" else None)
         monkeypatch.setattr(paddle_ocr, "_engine", lambda: engine)
     data = dict(text=["fallback"], conf=[85], left=[0], top=[0], width=[20], height=[10])
     fallback = Mock(return_value=data)
@@ -86,6 +93,25 @@ def test_backend_isolation_and_native_layer(monkeypatch):
     monkeypatch.setattr(locate.pytesseract, "image_to_data", lambda *a, **k: dict(text=[], conf=[], left=[], top=[], width=[], height=[]))
     assert locate.page_words(page()) == ()
     assert read.call_count == 1
+
+
+def test_pieces_split_at_a_visual_gap_are_joined_into_their_token(monkeypatch):
+    split = SimpleNamespace(txts=("AIR WAYBILL",), word_results=((("AIR", .9, box(0)), ("W", .7, box(40)), ("AYBILL", .9, box(60))),))
+    monkeypatch.setattr(paddle_ocr, "_engine", lambda: Mock(return_value=split))
+    words = paddle_ocr.read(Image.new("RGB", (200, 100), "white"))
+    assert [w for w, _, _ in words] == ["AIR", "WAYBILL"]
+    assert words[1][1] == pytest.approx((.2, .1, .4, .3)) and words[1][2] == pytest.approx(80)  # union of its two boxes, mean score
+
+
+@pytest.mark.parametrize("bad", [
+    output([("A", .9, None)]),  # a word without its own box: never fall back to the line box
+    SimpleNamespace(txts=("A B",), word_results=((("AC", .9, box(0)),),)),  # pieces that do not spell the line
+    SimpleNamespace(txts=("A B",), word_results=((("AB", .9, box(0)),),)),  # one piece straddling two tokens: no shared box
+    SimpleNamespace(txts=("A", "B"), word_results=((("A", .9, box(0)),),)),  # a line without its words
+])
+def test_word_boxes_that_do_not_match_the_lines_reject_the_read(monkeypatch, bad):
+    monkeypatch.setattr(paddle_ocr, "_engine", lambda: Mock(return_value=bad))
+    assert paddle_ocr.read(Image.new("RGB", (200, 100), "white")) == ()
 
 
 @pytest.mark.skipif(os.getenv("TEST_PADDLEOCR") != "1", reason="requires optional model package")

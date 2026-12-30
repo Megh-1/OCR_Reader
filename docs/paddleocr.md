@@ -1,10 +1,13 @@
 # Optional local PaddleOCR
 
 Keep `OCR_BACKEND=tesseract` for the pilot baseline. The experimental
-`paddleocr` setting uses PaddleOCR PP-OCRv4 detection and recognition
-weights packaged with RapidOCR 1.4.4, running on CPU with ONNX Runtime.
-The wheel includes the models. Inference needs no network, GPU or API key.
-The official PaddlePaddle runtime is not required.
+`paddleocr` setting uses the PaddleOCR PP-OCRv6 small detection and
+recognition weights (and a mobile text-direction classifier) packaged with
+RapidOCR 3.10.1, running on CPU with ONNX Runtime. The wheel includes the
+models. Inference needs no network, GPU or API key. The official
+PaddlePaddle runtime is not required. RapidOCR 1.4.4 (PP-OCRv4) was dropped
+because it does not install on Python 3.13, the image's Python; any accuracy
+or speed seen with it does not carry over to these weights.
 
 ## Try it on synthetic images
 
@@ -50,3 +53,32 @@ installed. Set the build argument back to 0 on the next rebuild to remove it.
   inspect fallback frequency. Keep any hypothetical auto decisions separate
   from released results. Keep the switch off by default pending independent
   validation and a separately reviewed approval-policy change.
+
+## Staging measurement (synthetic, 2026-12-30)
+
+Built the runtime image with `INSTALL_PADDLEOCR=1` (rapidocr 3.10.1,
+onnxruntime 1.32.0, Python 3.13) and ran it as a separate Compose project
+with `OCR_BACKEND=paddleocr` for API and worker, on an internal-only network
+(an outbound request from the app container failed). Laptop CPU, 4 cores
+visible to Docker, 7.6 GiB RAM. Twelve synthetic pages; no real documents.
+
+| Measure | Result |
+| --- | --- |
+| API cold start to healthy (includes migration) | 13–14 s |
+| Worker start | about 10 s |
+| First read in a fresh process (model load) | 3.5 s |
+| Direct reads in the worker (`locate.page_words`) | 12/12 successful, 0 empty, 0 failed, fallback share 0.0 |
+| Throughput, one process, direct reads | about 23 pages/min (2.6 s/page) |
+| Peak RSS of that process | 720 MiB |
+| Worker container during batches | peak CPU about 630% (several cores), peak 230 MiB in `docker stats` |
+| Batch API, 12 pages, cold and warm | 12/12 completed, 24–30 pages/min |
+| Missing models or version warnings | none from RapidOCR; only the existing fitz deprecation warning |
+
+What this does not show: the synthetic pages matched no template, so the
+batch path ended in `no_match` without calling OCR (the default page mode
+with no page engines configured sends such a page to review). The batch
+numbers therefore measure the pipeline around OCR, and only the direct reads
+exercise PaddleOCR. Template crops and grounding on matched pages need the
+real-form pages and belong to the DEV comparison. The counter line appears
+only after 50 reads in one process, so a short smoke run shows no line; call
+`paddle_ocr.counters()` in the process instead.

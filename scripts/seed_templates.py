@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.schemas.template import TemplateCheck, TemplateIn  # noqa: E402
-from scripts.waybill_forms import AIR_WAYBILL_BKK, landmarks as _landmarks  # noqa: E402  (one loader for both files)
+from scripts.waybill_forms import AIR_WAYBILL_BKK, OPTIONAL as _OPTIONAL, landmarks as _landmarks  # noqa: E402  (one loader for both files)
 
 
 # --- bits_goa_id_card -------------------------------------------------------
@@ -160,7 +160,7 @@ AIR_WAYBILL = TemplateIn(
     # yields_to: both anchors are IATA boilerplate that the Bangkok-form waybill prints too (measured: it passed on all
     # nine Bangkok-form scans), so without this every one of them was ambiguous_match. That form's own anchor, "BANGKOK
     # THAILAND", scored 59-100 on them and 0-37 on the Mumbai-form pages; when it passes, the page is that form.
-    hints={"page_aspect_ratio": 612 / 792, "ruled_form": True, "vlm_reader": "waybill_M", "yields_to": ["air_waybill_bkk"]},
+    hints={"page_aspect_ratio": 612 / 792, "ruled_form": True, "vlm_reader": "waybill_M", "yields_to": ["air_waybill_bkk", "air_waybill_acn"]},
     checks=_AWB_CHECKS,
     landmarks=_landmarks("air_waybill"),
     anchors=[
@@ -343,6 +343,8 @@ AIR_WAYBILL_ROUTING = TemplateIn(
 )
 
 ALL_TEMPLATES = [BITS_GOA_ID_CARD, AIR_WAYBILL, AIR_WAYBILL_ROUTING, AIR_WAYBILL_BKK]
+# Written only when named with --only: a layout measured on one document (scripts/waybill_forms.py).
+OPTIONAL_TEMPLATES = list(_OPTIONAL)
 
 
 def seed(templates: list[TemplateIn] = ALL_TEMPLATES) -> list[tuple[str, int, bool]]:
@@ -367,16 +369,17 @@ def seed(templates: list[TemplateIn] = ALL_TEMPLATES) -> list[tuple[str, int, bo
 
 
 def select(only: str | None) -> list[TemplateIn]:
-    """The templates named in `only` (comma-separated ids, in ALL_TEMPLATES order), or all of them. An unknown id is an error, so a
-    typo never quietly seeds less than was asked for."""
+    """The templates named in `only` (comma-separated ids, in ALL_TEMPLATES order, then the optional ones), or ALL_TEMPLATES. An unknown
+    id is an error, so a typo never quietly seeds less than was asked for."""
     if only is None:
         return list(ALL_TEMPLATES)
     wanted = [t.strip() for t in only.split(",") if t.strip()]
-    known = {t.template_id for t in ALL_TEMPLATES}
+    available = [*ALL_TEMPLATES, *OPTIONAL_TEMPLATES]
+    known = {t.template_id for t in available}
     unknown = [t for t in wanted if t not in known]
     if unknown or not wanted:
         raise SystemExit(f"--only: unknown or no template id(s) {', '.join(unknown) or '(none given)'}; defined: {', '.join(sorted(known))}")
-    return [t for t in ALL_TEMPLATES if t.template_id in wanted]
+    return [t for t in available if t.template_id in wanted]
 
 
 def main() -> None:

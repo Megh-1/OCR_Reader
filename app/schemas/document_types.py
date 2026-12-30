@@ -64,6 +64,16 @@ class CaptionLayout:
 
 
 @dataclass(frozen=True)
+class OutputRule:
+    """What a field holds when the form prints more than one thing that could be meant (docs/label-rules.md), used when LABEL_RULES is on.
+    `reader` replaces the field's description in the page reader's prompt."""
+
+    name: Literal["all_text", "hs_codes", "first_flight", "airline_code"]  # app/modules/label_rules.py
+    reader: str
+    expanded_cell: bool = False
+
+
+@dataclass(frozen=True)
 class DocumentType:
     id: str
     reader_rules: str  # the page reader's instructions, before the field list
@@ -73,6 +83,7 @@ class DocumentType:
     checks: frozenset[str] = frozenset()  # NamedCheck names
     layout: CaptionLayout = CaptionLayout()
     fields: Mapping[str, FieldSettings] = field(default_factory=dict)  # in the order the reader asks for them
+    output_rules: Mapping[str, OutputRule] = field(default_factory=dict)
 
 
 def _reader_rules(page: str) -> str:
@@ -160,6 +171,16 @@ AIR_WAYBILL = DocumentType(
         }),
     ),
     fields=_AWB_FIELDS,
+    output_rules={
+        "nature_of_goods": OutputRule("all_text", "all the text printed in the 'Nature and Quantity of Goods (incl. Dimensions or Volume)' column below its heading, every "
+                                      "line in order: the description, tariff codes, invoice or job references, dimensions; lines joined by one space", expanded_cell=True),
+        "hs_code": OutputRule("hs_codes", "every harmonised-system tariff code printed in the goods column, in printed order, separated by a comma and a space; digits and "
+                              "dots only, without the words HS CODE; empty when none is written", expanded_cell=True),
+        "flight_date": OutputRule("first_flight", "the first leg only: the first flight in the 'Flight/Date' cell with its date, as printed; when several flights are listed, "
+                                  "give only the first"),
+        "first_carrier_code": OutputRule("airline_code", "the first carrier in the routing row's 'By first carrier' column, as printed: its 2-character airline code, or the "
+                                         "airline's name when the cell prints the name"),
+    },
 )
 
 DEFAULT_BASE_SCHEMA = "air_waybill"  # a template that names none, and a page no template matched

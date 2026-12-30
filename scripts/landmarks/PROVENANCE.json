@@ -97,5 +97,17 @@
   ],
   "words": 132,
   "previously": "145 words, built from all other real documents including the gold set"
+ },
+ "air_waybill_acn.json": {
+  "built": "2026-12-20",
+  "rule": "Only words of known IATA headings (the fields' aliases and the air waybill type's caption list), where this form prints them; no other word of the page is kept, so min_docs does not apply.",
+  "sources": [
+   {
+    "role": "reference",
+    "file": "eval_real/dev/10.pdf",
+    "sha256": "89fd8b6eb1c9faeacd556bcfbf51d8dbab023796f889fbf88738aa98ddbdd3e1"
+   }
+  ],
+  "words": 119
  }
 }

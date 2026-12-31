@@ -3,9 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import select
 
 from app.modules import batch, page_routing
+from app.db import SessionLocal
+from app.models.batch import BatchDocumentRecord
 from app.modules.pipeline import PageResult
+from app.modules.review_queue import reader_by_result
 from tests.test_batch import image, redis_conn, run_worker, status, submit  # noqa: F401
 
 
@@ -141,3 +145,11 @@ def test_benchmark_detects_missed_later_waybill_and_invalid_page_inventory(monke
     r.pop()
     with pytest.raises(ValueError, match="page outcomes are missing"):
         score_page_routing.compare(baseline, routed, manifest, expected)
+
+
+def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):
+    batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
+    with SessionLocal() as session:
+        query = select(BatchDocumentRecord.result.is_(None)).where(BatchDocumentRecord.batch_id == batch_id)
+        assert session.execute(query).scalar_one() is True  # SQL NULL, not the JSON value null
+        reader_by_result(session)

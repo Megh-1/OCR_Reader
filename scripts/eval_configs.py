@@ -134,6 +134,8 @@ def main() -> int:
     template_switches.add_option(ap)
     args = ap.parse_args()
     switches = template_switches.apply(args.template_config)  # set explicitly, never the app's default
+    if config.CROP_REREAD == "on":  # a reread needs the page engine; this replay only has saved reads, so it would measure it as off
+        sys.exit("eval_configs.py replays saved reads and cannot make the crop reread; measure CROP_REREAD=on with bench_vlm_input.py")
     load = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
     primary, second, crop = load(args.primary), load(args.second), load(args.crop)
     configs = [

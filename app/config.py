@@ -365,6 +365,12 @@ SECOND_READER_FALLBACK: bool = os.environ.get("SECOND_READER_FALLBACK", "0") == 
 CANDIDATE_SELECTOR: str = os.environ.get("CANDIDATE_SELECTOR", "off").strip().lower()
 if CANDIDATE_SELECTOR not in ("off", "shadow", "on"):
     raise ValueError("CANDIDATE_SELECTOR must be off, shadow or on")
+# CROP_REREAD (V14 Day 3, app/modules/crop_reread.py): off | shadow | on. When the page engines disagree on a reliably placed field, or the
+# primary's value is not on the page, the primary engine reads the field's own cell once more. shadow records the reread in the read trace
+# only (the extra read is still made); on keeps it where only the reread's value is supported, always for review. Off until measured on DEV.
+CROP_REREAD: str = os.environ.get("CROP_REREAD", "off").strip().lower()
+if CROP_REREAD not in ("off", "shadow", "on"):
+    raise ValueError("CROP_REREAD must be off, shadow or on")
 # Flight, carrier and typography rules. Whole-cell output changes the meaning of two
 # fields and requires a separate opt-in and matching labels (docs/label-rules.md).
 LABEL_RULES: bool = os.environ.get("LABEL_RULES", "0") == "1"

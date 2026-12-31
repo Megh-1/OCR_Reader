@@ -12,11 +12,12 @@ from app.models.audit import AuditEventRecord
 from app.models.engine_selection import LabelledExampleRecord
 from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
-from app.modules import audit, housekeeping, output_compiler, review_groups, review_queue
+from app.modules import audit, housekeeping, output_compiler, retention, review_groups, review_queue
 from app.modules.auth import ANONYMOUS
 from app.modules.evidence import evidence_for
 from app.modules.review_groups import BulkRefusedError
 from app.schemas.extraction_result import FieldValueUpdate
+from tests.test_retention import DAYS, _old_document, _policy
 from tests.test_review_actions import _result, _row, _spot, _value
 
 
@@ -200,3 +201,13 @@ def test_accept_agreed_answers_409_when_the_set_changes_under_it(client, monkeyp
     monkeypatch.setattr(review_groups, "agreed_rows", stale_choice)
     assert client.post("/review/accept-agreed", json={}).status_code == 409
     assert _value(rid, "shipper_name") == "ACME TEST LTD"
+
+
+def test_retention_does_not_overwrite_a_save_in_flight(monkeypatch):
+    rid, _batch = _old_document()
+    qid = _spot(rid, "f", "v")
+    purge = lambda: retention.run(_policy(page_images=DAYS, ocr_evidence=DAYS), apply=True)
+    assert _race(monkeypatch, _save(qid, "corrected"), purge) == (None, None)
+    with SessionLocal() as session:
+        row = session.get(ExtractionResultRecord, rid)
+        assert (row.fields["f"]["value"], row.fields["f"]["source_text"], row.page_image) == ("corrected", None, None)

@@ -99,7 +99,13 @@ def _page_images(session, cutoff: datetime, apply: bool) -> int:
 
 def _ocr_evidence(session, cutoff: datetime, apply: bool) -> int:
     due = 0
-    for row in session.scalars(select(ExtractionResultRecord).where(ExtractionResultRecord.extracted_at < cutoff)):
+    query = select(ExtractionResultRecord).where(ExtractionResultRecord.extracted_at < cutoff)
+    if apply:
+        # `fields` is rewritten whole, so lock each row and read it again (review_queue.lock_results), or a correction saved
+        # during the run is overwritten. The flush keeps what earlier categories changed on rows read before the lock.
+        session.flush()
+        query = query.order_by(ExtractionResultRecord.id).with_for_update().execution_options(populate_existing=True)
+    for row in session.scalars(query):
         has_source = any(f.get("source_text") for f in row.fields.values())
         if row.page_words is None and not has_source:
             continue

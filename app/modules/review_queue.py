@@ -237,7 +237,7 @@ def reader_by_result(session) -> dict[int, str]:
     """extraction_result_id -> who read it, from the batches (entries queued before the payload carried `reader`)."""
     readers: dict[int, str] = {}
     for result in session.execute(select(BatchDocumentRecord.result).where(BatchDocumentRecord.result.is_not(None))).scalars():
-        for page in result.get("pages", []):
+        for page in (result or {}).get("pages", []):  # JSON null passes IS NOT NULL
             if page.get("extraction_result_id") and page.get("reader"):
                 readers[page["extraction_result_id"]] = page["reader"]
     return readers

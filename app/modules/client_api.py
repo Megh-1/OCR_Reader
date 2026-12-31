@@ -157,10 +157,12 @@ def _assess(session: Session, doc: BatchDocumentRecord) -> tuple[AwbReviewSummar
     return _review(session, doc) if doc.status == "completed" else (None, None)
 
 
-def _fingerprint(data: bytes, type_hint: str | None) -> str:
-    """What makes two submissions "the same": the file's bytes and the type_hint. Not the file name, which a client may
-    regenerate on retry. The 0x00 keeps a type_hint from running into the bytes."""
-    return hashlib.sha256((type_hint or "").encode() + b"\x00" + data).hexdigest()
+def _fingerprint(data: bytes, type_hint: str | None, read_all_pages: bool = False) -> str:
+    """What makes two submissions "the same": the file's bytes, the type_hint and read_all_pages. Not the file name,
+    which a client may regenerate on retry. The separator byte keeps a type_hint from running into the bytes. It is 0x00
+    without read_all_pages, as before that option existed, so a key stored then still matches its retry; 0x01 with it."""
+    separator = b"\x01" if read_all_pages else b"\x00"
+    return hashlib.sha256((type_hint or "").encode() + separator + data).hexdigest()
 
 
 def _valid_key(raw: str) -> str:
@@ -195,7 +197,7 @@ def _replay(
             detail={
                 "reason_code": "idempotency_key_reused",
                 "awb_id": record.batch_id,
-                "message": f"this {IDEMPOTENCY_HEADER} was already used for a different file or type_hint",
+                "message": f"this {IDEMPOTENCY_HEADER} was already used for a different file, type_hint or read_all_pages",
             },
         )
     with SessionLocal() as session:
@@ -238,21 +240,26 @@ def submit_awb(
     response: Response,
     file: UploadFile = File(...),
     type_hint: str | None = Form(None),
+    read_all_pages: bool = Form(False),
     idempotency_key: str | None = Header(None, alias=IDEMPOTENCY_HEADER),
     principal: Principal = Depends(caller),
 ) -> AwbSubmitResponse:
     """
     Accepts one AWB (PDF or image) and queues it; nothing is read before this returns.
-    type_hint is optional and narrows template matching, as on the batch route. 422 if oversized, 503 if the queue is down.
+    type_hint is optional and narrows template matching, as on the batch route. read_all_pages (optional) reads every
+    page even when PAGE_ROUTING=skip_attachments would set attachment pages aside, as on the batch route.
+    422 if oversized, 503 if the queue is down.
     With an Idempotency-Key (module docstring): 202 the first time, 200 with the same AWB on a repeat, 409 on a mismatch.
     """
     uploads = read_uploads([file])
     route = f"{PREFIX}/awbs"
     if idempotency_key is None:
-        awb_id = enqueue_uploads(uploads, type_hint=type_hint, principal=principal, route=route)
+        awb_id = enqueue_uploads(
+            uploads, type_hint=type_hint, principal=principal, route=route, read_all_pages=read_all_pages
+        )
     else:
         key = _valid_key(idempotency_key)
-        fingerprint = _fingerprint(uploads[0][1], type_hint)
+        fingerprint = _fingerprint(uploads[0][1], type_hint, read_all_pages)
         with SessionLocal() as session:
             seen = _find_key(session, principal.owner, key)
         if seen is not None:
@@ -261,7 +268,9 @@ def submit_awb(
         check_queue()
         try:
             with SessionLocal() as session:
-                awb_id, (document_id,) = register_uploads(session, uploads, type_hint, principal, route)
+                awb_id, (document_id,) = register_uploads(
+                    session, uploads, type_hint, principal, route, read_all_pages=read_all_pages
+                )
                 session.add(
                     IdempotencyKeyRecord(
                         owner=principal.owner, key=key, fingerprint=fingerprint, batch_id=awb_id,

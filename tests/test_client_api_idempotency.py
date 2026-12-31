@@ -5,6 +5,7 @@ only the HTTP codes. Synthetic images, mocked OCR, fakeredis; every test uses it
 see only its own rows.
 """
 
+import hashlib
 import threading
 import uuid
 
@@ -147,6 +148,27 @@ def test_the_same_key_and_file_with_a_different_type_hint_is_a_409(
     assert post(client, key, other_hint).status_code == 409
     assert batches(hint) == 1 and batches(other_hint) == 0
     assert job_queue.get_queue().count == 1
+
+
+def test_the_same_key_and_file_with_read_all_pages_changed_is_a_409(client, redis_conn, hint):
+    key = new_key()
+    name, data, mime = image("awb.jpg")
+    first = client.post(API, files={"file": (name, data, mime)}, data={"type_hint": hint}, headers={"Idempotency-Key": key})
+    full = client.post(
+        API, files={"file": (name, data, mime)}, data={"type_hint": hint, "read_all_pages": "true"},
+        headers={"Idempotency-Key": key},
+    )
+    assert (first.status_code, full.status_code) == (202, 409)
+    assert "read_all_pages" in full.json()["detail"]["message"]
+    assert batches(hint) == 1 and document(first.json()["awb_id"]).result is None
+
+
+def test_a_key_stored_before_read_all_pages_still_matches_its_retry():
+    # Keys already in the table were hashed without the option; the default must hash the same way.
+    data = b"same bytes"
+    legacy = hashlib.sha256(b"hint" + b"\x00" + data).hexdigest()
+    assert client_api._fingerprint(data, "hint") == legacy
+    assert client_api._fingerprint(data, "hint", read_all_pages=True) != legacy
 
 
 def test_a_renamed_file_with_the_same_bytes_is_the_same_request(

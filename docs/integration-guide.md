@@ -18,14 +18,15 @@ A client sees only the AWBs it submitted. Any other id returns 404 `not_found`, 
 
 ## Submit: `POST /api/v1/awbs`
 
-Multipart form: `file` (PDF or image, required) and `type_hint` (optional; narrows template matching).
+Multipart form: `file` (PDF or image, required), `type_hint` (optional; narrows template matching) and `read_all_pages`
+(optional, default false; reads every page even when the server sets attachment pages aside, `PAGE_ROUTING=skip_attachments`).
 Returns 202 with `awb_id`, `status` (`processing`), `status_url` and `result_url`.
 
 Send an `Idempotency-Key` header (1 to 255 printable characters) so that a retry cannot create a second AWB. The key is
 scoped to your client:
 
-* the same key with the same file and type_hint returns the original `awb_id` with 200 and queues nothing new;
-* the same key with a different file or type_hint returns 409 `idempotency_key_reused`;
+* the same key with the same file, type_hint and read_all_pages returns the original `awb_id` with 200 and queues nothing new;
+* the same key with a different file, type_hint or read_all_pages returns 409 `idempotency_key_reused`;
 * without a key, every call creates a new AWB.
 
 A 503 `queue_unavailable` that carries an `awb_id` means the AWB was registered but not yet queued: retry with the same
@@ -79,7 +80,7 @@ Every error body is `{"detail": {"reason_code": ..., "message": ...}}`, sometime
 | 404 | `not_found` | unknown id, or another client's AWB |
 | 409 | `not_ready` | result requested while processing |
 | 409 | `review_pending` | `final=true` while a value is still held |
-| 409 | `idempotency_key_reused` | same key, different file or type_hint |
+| 409 | `idempotency_key_reused` | same key, different file, type_hint or read_all_pages |
 | 422 | `processing_failed` | reading failed |
 | 422 | `invalid_idempotency_key` | key empty, too long or not printable |
 | 503 | `queue_unavailable` | queue down; retry, with the same key if you sent one |

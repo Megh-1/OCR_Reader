@@ -1,4 +1,4 @@
-"""Offline PP-OCRv4. Return positioned words or delegate the whole read to Tesseract."""
+"""Offline PP-OCR (RapidOCR, ONNX Runtime). Return positioned words or delegate the whole read to Tesseract."""
 
 import logging
 import math
@@ -62,41 +62,64 @@ def _record(outcome: str) -> None:
         log.info("PaddleOCR reads: %s", _format(snapshot))
 
 
+# Pinned: the word-box output (RapidOCROutput.word_results) and the bundled model set change between releases.
+RAPIDOCR_VERSION = "3.10.1"
+
+
 @lru_cache(maxsize=1)
 def _engine():
     try:
-        # Older versions silently ignore return_word_box and only return lines.
-        if version("rapidocr-onnxruntime") != "1.4.4":
+        if version("rapidocr") != RAPIDOCR_VERSION:
             raise RuntimeError("Unsupported RapidOCR version")
-        from rapidocr_onnxruntime import RapidOCR
+        from rapidocr import RapidOCR
 
-        return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
+        # The wheel bundles its default models (PP-OCRv6 small detection and recognition, a mobile direction classifier), so
+        # nothing is downloaded. Library logging stays at warning: its info lines would add noise, never page text.
+        return RapidOCR(params={
+            "Global.log_level": "warning",
+            "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+        })
     except Exception as exc:
         log.warning("PaddleOCR unavailable (%s), using Tesseract until restart", type(exc).__name__)
         return None
 
 
-def _words(rows, width: int, height: int) -> tuple[Word, ...]:
+def _words(output, width: int, height: int) -> tuple[Word, ...]:
+    """Words with their own quadrilaterals from RapidOCR's word_results, one tuple of (word, score, quad) per detected line.
+
+    Never give a word its whole line box, which could associate a value with a neighbouring cell: a piece without its own box, or
+    pieces that do not spell the line, reject the whole read (it goes to Tesseract instead)."""
+    lines = output.txts or ()
+    if not lines:
+        return ()  # nothing detected; RapidOCR then reports a placeholder word_results that must not be read
+    if len(output.word_results) != len(lines):
+        raise ValueError("Inconsistent word results")
     words = []
-    for polygon, line, score, boxes, chars, scores in rows:
-        # RapidOCR returns character quadrilaterals. Never give each word the
-        # entire line box, which could associate a value with a neighbouring cell.
+    for line, results in zip(lines, output.word_results, strict=True):
         tokens = line.split()
         if not tokens:
             continue
-        if len(tokens) == 1:
-            groups = [(tokens[0], [polygon], [score])]
-        else:
-            letters = [(c, b, s) for c, b, s in zip(chars, boxes, scores, strict=True) if c.strip()]
-            if "".join(c for c, _, _ in letters) != "".join(tokens):
-                raise ValueError("Inconsistent character boxes")
-            groups = []
-            start = 0
-            for token in tokens:
-                part = letters[start:start + len(token)]
-                groups.append((token, [b for _, b, _ in part], [s for _, _, s in part]))
-                start += len(token)
-        for token, polygons, confidences in groups:
+        pieces = [(w, s, b) for w, s, b in results if w.strip()]
+        if "".join(w for w, _, _ in pieces) != "".join(tokens):
+            raise ValueError("Inconsistent word boxes")
+        # RapidOCR splits at visual gaps ("WAYBILL" can come back as "W" + "AYBILL"): join pieces back into the line's
+        # whitespace tokens, each token the union of its own pieces' boxes. A piece that straddles two tokens rejects the read.
+        start = 0
+        for token in tokens:
+            text, polygons, confidences = "", [], []
+            while len(text) < len(token):
+                if start >= len(pieces):
+                    raise ValueError("Inconsistent word boxes")
+                piece, score, quad = pieces[start]
+                start += 1
+                if quad is None:
+                    raise ValueError("Missing word box")
+                text += piece
+                polygons.append(quad)
+                confidences.append(score)
+            if text != token:
+                raise ValueError("Word box crosses a token boundary")
             points = np.asarray(polygons, dtype=float).reshape(-1, 2) / (width, height)
             confidence = float(np.mean(confidences))
             if not np.isfinite(points).all() or not math.isfinite(confidence) or not 0 <= confidence <= 1:
@@ -118,8 +141,7 @@ def read(image: Image.Image) -> tuple[Word, ...]:
             return ()
         try:
             bgr = np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
-            rows, _ = engine(bgr, return_word_box=True)
-            words = _words(rows or (), *image.size)
+            words = _words(engine(bgr, return_word_box=True), *image.size)
         except Exception as exc:
             _record("failed")
             log.warning("PaddleOCR read failed (%s), retrying with Tesseract", type(exc).__name__)

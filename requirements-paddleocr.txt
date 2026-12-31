@@ -1,5 +1,11 @@
-# Install with --no-deps after requirements-lock.txt to reuse headless OpenCV.
-rapidocr-onnxruntime==1.4.4
+# Install with --no-deps after requirements-lock.txt to reuse headless OpenCV and the locked ONNX Runtime.
+# rapidocr bundles its models in the wheel; the rest are its runtime imports not already in the lock.
+rapidocr==3.10.1
+omegaconf==2.4.0
+colorlog==6.12.0
+requests==2.34.2
+urllib3==2.8.1
+charset-normalizer==3.5.3
 shapely==2.2.0
 pyclipper==1.4.0
 six==1.17.0

@@ -172,6 +172,14 @@ def test_a_review_save_waits_for_a_results_screen_correction_in_flight(monkeypat
     assert _value(rid, "shipper_name") == "LATER NAME"
 
 
+def test_a_results_screen_correction_is_audited_with_the_schema_version(client):
+    rid, _ = _entry()
+    _named(rid)
+    assert client.patch(f"/results/{rid}/fields/shipper_name", json={"value": "ACME TEST LTD"}).status_code == 200
+    [event] = _events(rid)
+    assert event.details["schema_version"] == 1 and event.details["template_id"].startswith("save_")
+
+
 def test_clearing_the_queue_keeps_an_entry_saved_in_the_meantime(monkeypatch):
     rid, qid = _entry()
     cleared = lambda: housekeeping.clear_pending_review(field_id="shipper_name")

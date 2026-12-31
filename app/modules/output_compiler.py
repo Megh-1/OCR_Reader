@@ -298,6 +298,7 @@ def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate, 
         audit.record(
             session, "field.corrected" if body.value != machine_value else "field.confirmed", principal.owner, result_id=record.id,
             field_id=field_id, previous=machine_value, new=body.value, via="results_screen",
+            template_id=record.template_id, schema_version=record.template_version,
         )
 
         if not any(f["needs_review"] for f in updated_fields.values()):

@@ -360,6 +360,11 @@ TEXT_LAYER_FORMATTING: bool = os.environ.get("TEXT_LAYER_FORMATTING", "0") == "1
 # SECOND_READER_FALLBACK: when the primary engine's value fails the field's own rule (format, check digit, validator type or a check on that
 # field alone) and another page engine's value passes it, that value is kept instead - always for review, since the readers disagree.
 SECOND_READER_FALLBACK: bool = os.environ.get("SECOND_READER_FALLBACK", "0") == "1"
+# CANDIDATE_SELECTOR (V14 Day 2, app/modules/candidate_selector.py): off | shadow | on. shadow only records in the read trace which page
+# engine's value the field's own evidence supports; on keeps that value, always for review. Off until measured on DEV.
+CANDIDATE_SELECTOR: str = os.environ.get("CANDIDATE_SELECTOR", "off").strip().lower()
+if CANDIDATE_SELECTOR not in ("off", "shadow", "on"):
+    raise ValueError("CANDIDATE_SELECTOR must be off, shadow or on")
 # Flight, carrier and typography rules. Whole-cell output changes the meaning of two
 # fields and requires a separate opt-in and matching labels (docs/label-rules.md).
 LABEL_RULES: bool = os.environ.get("LABEL_RULES", "0") == "1"

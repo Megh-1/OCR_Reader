@@ -53,6 +53,8 @@ class _Page:
     calls: list[dict[str, Any]] = field(default_factory=list)
     raw: dict[str, dict[str, Any]] = field(default_factory=dict)
     stages: dict[str, dict[str, str]] = field(default_factory=dict)
+    selector: dict[str, dict[str, Any]] = field(default_factory=dict)  # CANDIDATE_SELECTOR: fields with more than one candidate, or changed
+    selector_reasons: dict[str, str] = field(default_factory=dict)  # CANDIDATE_SELECTOR: every field's reason
     path: str | None = None  # "page_first" or "template_path"
     final: dict[str, dict[str, str]] | None = None
     error: str | None = None
@@ -139,6 +141,17 @@ def stage(current: _Page, name: str, values: Mapping[str, str]) -> None:
 
 
 @_guard
+def selection(current: _Page, selections) -> None:
+    """CANDIDATE_SELECTOR: each field's choice (stage "selector"), its reason, and the candidates with their evidence where there was a choice."""
+    current.stages["selector"] = {fid: s.value for fid, s in selections.items()}
+    current.selector_reasons = {fid: s.reason for fid, s in selections.items()}
+    current.selector = {
+        fid: {"reason": s.reason, "engine": s.engine, "candidates": [
+            {"engines": list(c.engines), "value": c.value, "rule": c.rule, "grounded": c.grounded, "associated": c.associated} for c in s.candidates]}
+        for fid, s in selections.items() if len(s.candidates) > 1 or s.changed}
+
+
+@_guard
 def path(current: _Page, name: str) -> None:
     current.path = name
 
@@ -170,7 +183,8 @@ def _write(current: _Page) -> None:
             "key": current.key, "batch_id": current.document.batch_id, "position": current.document.position,
             "document_attempt": current.document.attempt, "page_index": current.page_index, "pid": os.getpid(),
             "seconds": round(time.perf_counter() - current.started, 3), "peak_rss_mib": _peak_rss_mib(),
-            "expected_engines": current.expected_engines, "calls": current.calls, "raw": current.raw, "stages": current.stages,
+            "expected_engines": current.expected_engines, "calls": current.calls, "raw": current.raw, "stages": current.stages, "selector": current.selector,
+            "selector_reasons": current.selector_reasons,
             "path": current.path, "final": current.final, "error": current.error,
         }
         tmp = out / f".{current.key}.tmp"

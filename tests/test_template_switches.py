@@ -21,7 +21,8 @@ def test_a_is_every_switch_off_whatever_the_app_default():
     assert config.TEMPLATE_ASSIGN == "grow_digital"  # the app default (configuration B)
     recorded = ts.apply("A")
     assert recorded == {"name": "A", **ts.CONFIGS["A"]}
-    assert {v for k, v in recorded.items() if k not in ("name", "TEMPLATE_ASSIGN")} == {"0"}
+    assert {v for k, v in recorded.items() if k not in ("name", "TEMPLATE_ASSIGN", "CANDIDATE_SELECTOR")} == {"0"}
+    assert recorded["CANDIDATE_SELECTOR"] == "off"
     assert (config.TEMPLATE_ASSIGN, config.TEMPLATE_COMBINE, config.TEMPLATE_BOX_ASSOCIATION, config.TEMPLATE_HINT_FALLBACK) == (
         "crop", False, False, False)
     assert not config.template_grows(text_layer=True)
@@ -62,3 +63,13 @@ def test_c_keeps_the_verified_goods_contract_even_if_the_environment_opts_in(mon
     ts.apply("C")
     assert not config.EXPAND_GOODS_CELL
     assert all(getattr(config, k) is True for k in levers)
+
+
+def test_the_selector_configurations_are_c_with_only_the_selector_mode_changed():
+    c = ts.CONFIGS["C"]
+    assert c["CANDIDATE_SELECTOR"] == "off" and ts.CONFIGS["A"]["CANDIDATE_SELECTOR"] == ts.CONFIGS["B"]["CANDIDATE_SELECTOR"] == "off"
+    for name, mode in (("C_SHADOW", "shadow"), ("C_SELECT", "on")):
+        assert {k for k in ts.KEYS if ts.CONFIGS[name][k] != c[k]} == {"CANDIDATE_SELECTOR"}
+        assert ts.CONFIGS[name]["CANDIDATE_SELECTOR"] == mode
+        ts.apply(name)
+        assert config.CANDIDATE_SELECTOR == mode

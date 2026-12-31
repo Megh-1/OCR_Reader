@@ -9,6 +9,8 @@ output cannot collide (the v14 observer's flaw). Then, inside this process only:
             after the second-reader fallback, after template formatting, final; transitions between stages; presence of each raw
             reader's key (missing vs explicit blank vs a value); which raw readers matched a final miss (mask: 1 primary, 2 another
             page engine, 4 the template read)
+  selector  CANDIDATE_SELECTOR (shadow or on) only: each target from after template formatting to the selector's choice, overall and
+            for blank and non-blank labels; fills of a blank (false when the label is blank), erased values, and each field's reason
   cost      summed worker seconds per page and peak RSS per worker process
 Agreement is production values_agree, applied after every decision is already made: it scores, it never selects.
 Only fixed field names, categories and counts are returned. No value, label, file name, document id or page key leaves this module.
@@ -34,6 +36,17 @@ PAGE_COUNTS = ("expected", "traced", "missing", "duplicated", "raised", "unexpec
 TRANSITIONS = ("unchanged", "right_to_wrong", "wrong_to_right", "wrong_to_other_wrong")
 STAGES = ("raw_primary", "post_label_rules", "post_fallback", "post_template", "final")
 CATEGORIES = ("scored", "other")
+SELECTOR_COUNTS = ("fills", "false_fills", "erased", "changed")
+
+
+def _transition(right_a: bool, right_b: bool, a: str | None, b: str | None) -> str:
+    if right_a and not right_b:
+        return "right_to_wrong"
+    if not right_a and right_b:
+        return "wrong_to_right"
+    if not right_a and a != b:
+        return "wrong_to_other_wrong"
+    return "unchanged"
 
 
 def load(trace_dir: Path) -> list[dict]:
@@ -150,15 +163,24 @@ def report(traces: Iterable[dict], status: dict, kinds: Mapping[str, str], label
                 k["stage_missing"][s] += int(got is None)
             for a, b in pairwise(STAGES):
                 ga, gb = (values[x].get(field) if values[x] is not None else None for x in (a, b))
-                if right[a] and not right[b]:
-                    t = "right_to_wrong"
-                elif not right[a] and right[b]:
-                    t = "wrong_to_right"
-                elif not right[a] and ga != gb:
-                    t = "wrong_to_other_wrong"
-                else:
-                    t = "unchanged"
-                k[f"{a}->{b}"][t] += 1
+                k[f"{a}->{b}"][_transition(right[a], right[b], ga, gb)] += 1
+            chosen_values = (record or {}).get("stages", {}).get("selector")
+            if chosen_values is not None:  # the selector ran on this page: compare its choice with what it chose from
+                before = values["post_template"].get(field) if values["post_template"] is not None else None
+                after = chosen_values.get(field)
+                right_after = after is not None and values_agree(field, after, want)
+                label = "blank_label" if not want.strip() else "nonblank_label"
+                for group in ("selector:all", f"selector:{label}"):
+                    k[group].update({t: 0 for t in TRANSITIONS})
+                    k[group][_transition(right["post_template"], right_after, before, after)] += 1
+                s = k["selector"]
+                s.update({c: 0 for c in SELECTOR_COUNTS})
+                filled = not (before or "").strip() and bool((after or "").strip())
+                s["fills"] += int(filled)
+                s["false_fills"] += int(filled and not want.strip())
+                s["erased"] += int(bool((before or "").strip()) and not (after or "").strip())
+                s["changed"] += int((before or "") != (after or ""))
+                k["selector_reasons"][(record.get("selector_reasons") or {}).get(field, "not_recorded")] += 1
             final_value = values["final"].get(field) if values["final"] is not None else None
             if final_value is not None and response_values.get(field, "") != final_value:
                 k["targets"]["trace_response_mismatch"] += 1  # the observer must see exactly what the response carries

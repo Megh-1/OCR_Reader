@@ -159,6 +159,7 @@ def test_the_same_key_and_file_with_read_all_pages_changed_is_a_409(client, redi
         headers={"Idempotency-Key": key},
     )
     assert (first.status_code, full.status_code) == (202, 409)
+    assert "read_all_pages" in full.json()["detail"]["message"]
     assert batches(hint) == 1 and document(first.json()["awb_id"]).result is None
 
 

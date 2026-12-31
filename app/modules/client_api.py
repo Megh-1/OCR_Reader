@@ -196,7 +196,7 @@ def _replay(
             detail={
                 "reason_code": "idempotency_key_reused",
                 "awb_id": record.batch_id,
-                "message": f"this {IDEMPOTENCY_HEADER} was already used for a different file or type_hint",
+                "message": f"this {IDEMPOTENCY_HEADER} was already used for a different file, type_hint or read_all_pages",
             },
         )
     with SessionLocal() as session:

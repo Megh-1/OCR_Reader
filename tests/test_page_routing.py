@@ -154,7 +154,7 @@ def test_an_awb_number_in_any_printed_form_keeps_the_page(number):
     assert route.classification == "uncertain" and not route.skip_candidate
 
 
-def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):
+def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):  # noqa: F811
     batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
     with SessionLocal() as session:
         query = select(BatchDocumentRecord.result.is_(None)).where(BatchDocumentRecord.batch_id == batch_id)

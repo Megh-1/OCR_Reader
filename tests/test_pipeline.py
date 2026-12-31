@@ -164,6 +164,7 @@ def test_one_flagged_field_enqueues_exactly_one_field_review(client, unique_doc_
     )
 
     monkeypatch.setattr(type_identification.pytesseract, "image_to_string", Mock(return_value="HEADER"))
+    monkeypatch.setattr(field_extraction, "FIELD_OCR_WORKERS", 1)  # the mock answers in call order; parallel field reads would interleave it
     monkeypatch.setattr(
         field_extraction.pytesseract,
         "image_to_data",

@@ -162,6 +162,7 @@ def test_full_run_returns_one_result_per_field_keyed_correctly(client, unique_do
     assert resp.status_code == 201
     version = resp.json()["version"]
 
+    monkeypatch.setattr(field_extraction, "FIELD_OCR_WORKERS", 1)  # the mock answers in call order; parallel field reads would interleave it
     monkeypatch.setattr(
         field_extraction.pytesseract,
         "image_to_data",

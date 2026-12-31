@@ -33,3 +33,13 @@ def client():
 @pytest.fixture()
 def unique_doc_type():
     return f"test_doc_{uuid.uuid4().hex}"
+
+
+@pytest.fixture()
+def sequential_field_ocr(monkeypatch):
+    """extract_fields reads fields on a thread pool, but tests.test_field_extraction.ocr_responses hands out mocked OCR
+    answers in call order: with several threads one field can receive another's answer (seen on CI as name == 'O+').
+    Tests that use that mock read fields one at a time."""
+    from app.modules import field_extraction
+
+    monkeypatch.setattr(field_extraction, "FIELD_OCR_WORKERS", 1)

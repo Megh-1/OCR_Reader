@@ -16,6 +16,8 @@ import app.modules.validation as validation
 from tests.test_field_extraction import ocr_responses
 from tests.test_pipeline import make_image_bytes, save_template
 
+pytestmark = pytest.mark.usefixtures("sequential_field_ocr")  # see tests/conftest.py
+
 
 def process(client, doc_type, confidence, regex=None):
     """One field per template (see test_approval_tiers), so mocked reads cannot interleave.

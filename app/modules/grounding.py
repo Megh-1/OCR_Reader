@@ -59,11 +59,12 @@ class PageText:
         return self.best_score(value) >= GROUNDED_FUZZY
 
 
-def page_text(image_bytes: Optional[bytes], layer: Optional[TextLayer], ocr: bool = True) -> PageText:
+def page_text(image_bytes: Optional[bytes], layer: Optional[TextLayer], ocr: bool = True, backend: str | None = None) -> PageText:
+    """`backend` overrides OCR_BACKEND: the scorer pins it, so that what counts as "on the page" does not move with the app's setting."""
     layer_text = _squash(" ".join(w.text for w in layer.words)) if layer is not None else ""
     ocr_text = ""
     if ocr and image_bytes:
-        if config.OCR_BACKEND == "paddleocr":
+        if (backend or config.OCR_BACKEND) == "paddleocr":
             ocr_text = _squash(" ".join(text for text, _ in page_words(image_bytes)))
         else:
             ocr_text = _squash(pytesseract.image_to_string(Image.open(io.BytesIO(image_bytes)), config="--psm 6"))

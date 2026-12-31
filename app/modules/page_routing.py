@@ -35,7 +35,8 @@ AWB_FORM_CUES = ("not negotiable", "airport of departure", "airport of destinati
                  "shipper s name and address", "consignee s name and address")
 CONTINUATION_CUES = ("continuation", "continued", "attached sheet", "nature of goods",
                      "nature and quantity", "goods description", "description of goods")
-AWB_REFERENCE = re.compile(r"\b(?:awb|hawb|mawb|waybill)\b|\b\d{3}[- ]?\d{8}\b")
+# Matched on _norm text, so hyphens are spaces. The form prints 157-1234 5675, or 157 DEL 12345675 in its corner.
+AWB_REFERENCE = re.compile(r"\b(?:awb|hawb|mawb|waybill)\b|\b\d{3} ?(?:[a-z]{3} ?)?\d{4} ?\d{4}\b")
 
 
 def _norm(text: str) -> str:

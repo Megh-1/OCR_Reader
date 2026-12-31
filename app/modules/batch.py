@@ -166,10 +166,14 @@ def register_uploads(
     session.flush()
     records = [
         BatchDocumentRecord(batch_id=batch_id, position=i, filename=name, status="queued", attempts=0,
-                            payload=data, created_at=now,
-                            result={"read_all_pages": True} if read_all_pages else None)
+                            payload=data, created_at=now)
         for i, (name, data) in enumerate(uploads)
     ]
+    if read_all_pages:
+        # Assigned only when set: passing result=None to a JSONB column stores the JSON value null, not SQL NULL,
+        # which readers that filter on "result IS NOT NULL" then take for a result.
+        for record in records:
+            record.result = {"read_all_pages": True}
     session.add_all(records)
     # No file names: they often carry the AWB number, and the audit trail outlives the documents.
     audit.record(session, "document.upload", principal.owner, batch_id=batch_id, route=route,

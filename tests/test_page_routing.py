@@ -3,9 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import JSON, select
 
 from app.modules import batch, page_routing
+from app.db import SessionLocal
+from app.models.batch import BatchDocumentRecord
 from app.modules.pipeline import PageResult
+from app.modules.review_queue import reader_by_result
 from tests.test_batch import image, redis_conn, run_worker, status, submit  # noqa: F401
 
 
@@ -141,3 +145,28 @@ def test_benchmark_detects_missed_later_waybill_and_invalid_page_inventory(monke
     r.pop()
     with pytest.raises(ValueError, match="page outcomes are missing"):
         score_page_routing.compare(baseline, routed, manifest, expected)
+
+
+@pytest.mark.parametrize("number", ["157-12345675", "157-1234 5675", "157 DEL 12345675", "157-DEL-1234 5675"])
+def test_an_awb_number_in_any_printed_form_keeps_the_page(number):
+    # The form prints the serial in two groups of four; a page carrying it is not safely an attachment.
+    route = page_routing.classify(COVER + [(number, .91, 87)])
+    assert route.classification == "uncertain" and not route.skip_candidate
+
+
+def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):  # noqa: F811
+    batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
+    with SessionLocal() as session:
+        query = select(BatchDocumentRecord.result.is_(None)).where(BatchDocumentRecord.batch_id == batch_id)
+        assert session.execute(query).scalar_one() is True  # SQL NULL, not the JSON value null
+        reader_by_result(session)
+
+
+def test_a_json_null_result_left_by_older_code_does_not_break_reader_lookup(client, redis_conn):  # noqa: F811
+    batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
+    with SessionLocal() as session:
+        record = session.scalars(select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id)).one()
+        record.result = JSON.NULL  # what the old upload path stored for every unread document
+        session.flush()
+        assert session.execute(select(BatchDocumentRecord.result.is_(None)).where(BatchDocumentRecord.id == record.id)).scalar_one() is False
+        reader_by_result(session)  # rolled back on exit, so no null row is left behind

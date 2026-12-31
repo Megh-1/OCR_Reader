@@ -221,6 +221,16 @@ def test_freeze_checks_supplied_inventory_and_never_overwrites(tmp_path, plan, m
     assert guard.main(tmp_path, create=True) == 2
 
 
+def test_renamed_legacy_source_is_not_fresh_acceptance(tmp_path, plan):
+    old = tmp_path / "real_awb/Easy/old.pdf"
+    old.parent.mkdir()
+    old.write_bytes(b"t")  # the test document's bytes, under another name in the legacy pool
+    with pytest.raises(guard.Blocked, match="Legacy"):
+        guard.preflight(tmp_path, "test")
+    old.write_bytes(b"91")  # an approved training source stays allowed
+    assert guard.preflight(tmp_path, "test")
+
+
 def test_renamed_duplicate_inside_evaluation_rejected(plan):
     copy = entry("dev", "duplicate")
     copy["sha256"] = plan["documents"][0]["sha256"]

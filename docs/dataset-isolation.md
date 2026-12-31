@@ -78,6 +78,10 @@ A fresh independent sample is still necessary.
 
 ## Limits
 
+Acceptance also refuses a test or calibration file, or a declared source,
+whose bytes are anywhere in the legacy pool under `data/real_awb`, whatever
+its name. A re-saved or rescanned copy still needs the inventory.
+
 The guard detects exact content duplicates, declared ancestry and shared
 groups. Different scans of a shipment need a shared group supplied by the
 custodian. Omissions, incorrect annotations, a maliciously approved manifest,

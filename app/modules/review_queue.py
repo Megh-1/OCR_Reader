@@ -57,6 +57,10 @@ class TemplateNotFoundError(ReviewQueueError):
     pass
 
 
+class ReviewConflictError(ReviewQueueError):
+    """The entry was already resolved with a different answer: a stale save from a screen opened before someone else's."""
+
+
 def _enqueue(entry_type: str, payload: dict) -> int:
     with SessionLocal() as session:
         record = ReviewQueueRecord(
@@ -112,13 +116,17 @@ def resolve_field_review(queue_id: int, confirmed_value: str, actor: str = audit
     """Resolves a field_review OR a spot_check entry: both are settled by confirming (or correcting)
     the field's value, and both write that value into the extraction result."""
     with SessionLocal() as session:
-        row = session.get(ReviewQueueRecord, queue_id)
+        row = session.get(ReviewQueueRecord, queue_id, with_for_update=True)  # two saves of one entry run one after the other
         if row is None:
             raise ReviewEntryNotFoundError(f"No review queue entry with id {queue_id}")
         if row.entry_type not in VALUE_ENTRY_TYPES:
             raise ReviewTypeMismatchError(
                 f"queue id {queue_id} is entry_type={row.entry_type!r}, not one of {VALUE_ENTRY_TYPES}"
             )
+        if row.status != "pending":
+            if (row.resolution or {}).get("confirmed_value") == confirmed_value:
+                return  # a retried save: already applied, so no second write, audit event or label
+            raise ReviewConflictError(f"queue id {queue_id} was already resolved with another value; correct the field on its result instead")
         apply_confirmed_value(session, row, confirmed_value, via="single", actor=actor)
         session.commit()  # one transaction: both writes land together or neither does
 
@@ -167,18 +175,23 @@ def apply_confirmed_value(session, row: ReviewQueueRecord, confirmed_value: str,
     audit.record(
         session, "field.corrected" if confirmed_value != previous_value else "field.confirmed", actor, result_id=result_row.id,
         field_id=payload.field_id, previous=previous_value, new=confirmed_value, via=via, queue_id=row.id,
+        template_id=result_row.template_id, schema_version=result_row.template_version,
     )
 
 
 def resolve_new_template_needed(queue_id: int, created_template_id: str, actor: str = audit.SYSTEM) -> None:
     with SessionLocal() as session:
-        row = session.get(ReviewQueueRecord, queue_id)
+        row = session.get(ReviewQueueRecord, queue_id, with_for_update=True)
         if row is None:
             raise ReviewEntryNotFoundError(f"No review queue entry with id {queue_id}")
         if row.entry_type != "new_template_needed":
             raise ReviewTypeMismatchError(
                 f"queue id {queue_id} is entry_type={row.entry_type!r}, not 'new_template_needed'"
             )
+        if row.status != "pending":
+            if (row.resolution or {}).get("created_template_id") == created_template_id:
+                return  # a retried save
+            raise ReviewConflictError(f"queue id {queue_id} was already linked to another template")
 
         # Never trust the string blindly - it must genuinely exist.
         if get_latest_template(created_template_id) is None:
@@ -305,5 +318,7 @@ def patch_review(queue_id: int, body: ReviewResolutionRequest, principal: Princi
         raise HTTPException(status_code=404, detail=str(exc))
     except (ReviewTypeMismatchError, TemplateNotFoundError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except ReviewConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
     return {"id": queue_id, "status": "resolved"}

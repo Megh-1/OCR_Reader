@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_pr_stack import PullRequest, check, open_pull_requests
+from scripts.check_pr_stack import PullRequest, check, off_main, open_pull_requests
 
 
 class Repo:
@@ -37,6 +37,7 @@ class Repo:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repo:
+    off_main.cache_clear()  # keyed on commit ids, which two throwaway repos could repeat
     r = Repo(tmp_path)
     r.git("init", "-q", "-b", "main")
     r.git("commit", "-q", "--allow-empty", "-m", "root")

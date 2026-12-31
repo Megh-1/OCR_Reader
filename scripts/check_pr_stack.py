@@ -25,6 +25,7 @@ Needs `gh` (authenticated) and the PR heads fetched: refs/remotes/origin/<branch
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -63,32 +64,36 @@ def base_sha(pr: PullRequest) -> str:
     return result.stdout.strip()
 
 
+def commits_not_in(head: str, excluded: tuple[str, ...]) -> frozenset[str]:
+    """Commits reachable from `head` but from none of `excluded`."""
+    result = _git("rev-list", head, "--not", *excluded)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git cannot list the commits of {head}: {result.stderr.strip()}"
+        )
+    return frozenset(result.stdout.split())
+
+
+@functools.cache
+def off_main(head: str) -> tuple[frozenset[str], tuple[str, ...]]:
+    """(commits of `head` that are not on main, the refs that exclude main). Cached: a full audit asks per pair."""
+    main_ref = "refs/remotes/origin/main"
+    on_main = (
+        (main_ref,)
+        if _git("rev-parse", "--verify", "-q", main_ref).returncode == 0
+        else ()
+    )
+    return commits_not_in(head, on_main), on_main
+
+
 def shared_commits(a: PullRequest, b: PullRequest) -> int:
     """Commits that appear in both PRs' diffs: in both heads, in neither base, and not already on main."""
-    common = _git("merge-base", "--all", a.head_sha, b.head_sha)
-    if common.returncode == 1:  # unrelated histories
+    (first, on_main), (second, _) = off_main(a.head_sha), off_main(b.head_sha)
+    if not first & second:  # most pairs: nothing to share, and no more git calls
         return 0
-    if common.returncode != 0:
-        raise RuntimeError(
-            f"git cannot compare #{a.number} and #{b.number}: {common.stderr.strip()}"
-        )
-
-    def count(excluded: list[str]) -> int:
-        result = _git("rev-list", "--count", *common.stdout.split(), "--not", *excluded)
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"git cannot list the commits #{a.number} and #{b.number} share: {result.stderr.strip()}"
-            )
-        return int(result.stdout)
-
-    main = "refs/remotes/origin/main"
-    on_main = (
-        [main] if _git("rev-parse", "--verify", "-q", main).returncode == 0 else []
-    )
-    # Most pairs share only what is on main: stop there, so a full local audit stays quick.
-    if on_main and not count(on_main):
-        return 0
-    return count([base_sha(a), base_sha(b), *on_main])
+    own_a = commits_not_in(a.head_sha, (base_sha(a), *on_main))
+    own_b = commits_not_in(b.head_sha, (base_sha(b), *on_main))
+    return len(own_a & own_b)
 
 
 def open_pull_requests(repo: str | None) -> list[PullRequest]:

@@ -76,6 +76,7 @@ Set in `deploy/pilot.env` (copy `deploy/pilot.env.example`; the real file is git
 | `TEMPLATE_HINT_FALLBACK` | | `1` | a page that fails the template chosen at upload, and that the page engines cannot read, is identified again instead of refused (it stays marked "set aside"). A chosen template that does not exist is always refused (`unknown_type_hint`) |
 | `TEXT_LAYER_FORMATTING` | | `0` | on text-layer pages, keep the printed characters when they differ from the engine's value in formatting only ([error-levers.md](error-levers.md)) |
 | `SECOND_READER_FALLBACK` | | `0` | keep the second page engine's value when the first one's fails the field's own rule and the second one's passes; such a value always goes to review ([error-levers.md](error-levers.md)) |
+| `CANDIDATE_SELECTOR` | | `off` | `off`, `shadow` (the choice goes to the read trace only) or `on`: keep another page engine's value when it alone is on the page, under the field's own heading and passes the field's rule, and the primary's is not; such a value always goes to review ([error-levers.md](error-levers.md#4-candidate-selector-v14-day-2)) |
 | `LABEL_RULES` | | `0` | [Flight, carrier and typography rules](label-rules.md). Retains the description and single-code contract. |
 | `EXPAND_GOODS_CELL` | | `0` | With LABEL_RULES enabled, ask for the entire goods cell and every HS code. Both fields require human review. |
 | `BATCH_RETRY_INTERVALS` | | `30,120,600,1800` | seconds between attempts at a document; also how long a model-server outage is waited out (below) |

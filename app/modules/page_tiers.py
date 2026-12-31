@@ -19,7 +19,7 @@ A blank value is never auto. With no second reader at all (one page engine and n
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass, field as dc_field, replace
 from typing import Mapping, Optional, Sequence
 
 from app import config
@@ -148,9 +148,12 @@ def _reread(template, values, others, page_engines, page: PageText, layout, boxe
             continue
         headings = [label.box for label in (layout.labels if layout is not None else []) if f.id in label.fields]
         r = reads[f.id] = read(f.id, trigger, scan.assignments[f.id].drawn_box, headings)
-        if r.value is None or not r.value.strip() or _equal(by_id[f.id], r.value, current):
-            continue  # failed, blank (never erases) or the same value: a correlated read confirms nothing
+        if r.value is None or not r.value.strip():
+            continue  # failed or blank: never erases
         new = label_rules.apply(template, {f.id: r.value})[f.id] if config.LABEL_RULES else r.value
+        reads[f.id] = replace(r, value=new)  # the trace scores what would be kept, not the text before the label rules
+        if _equal(by_id[f.id], new, current):
+            continue  # the same value: a correlated read confirms nothing
         if supported(f.id, new) and not supported(f.id, current):
             keep[f.id] = new
     return reads, keep
@@ -302,7 +305,8 @@ def tier_fields(
         if text_wins is not None:
             value, tier = text_wins, "review"
             grounded = page.grounded(value)
-            reasons = [*dict.fromkeys([*rules, *(["candidate_selected"] if f.id in selected else []), "template_text_disagrees"])]
+            replaced_by = ["crop_reread"] if f.id in reread_kept else ["candidate_selected"] if f.id in selected else []
+            reasons = [*dict.fromkeys([*rules, *replaced_by, "template_text_disagrees"])]
         template_box = None
         if region is not None:
             template_box = {"drawn_box": list(region.drawn_box), "grown_box": list(region.grown_box) if region.grown_box else None,

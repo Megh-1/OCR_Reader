@@ -398,3 +398,21 @@ def test_the_reread_asks_in_the_wording_of_the_engines_page_read(monkeypatch, st
     prompt = sent[0]["messages"][0]["content"][1]["text"]
     want = build_skeleton_prompt([fid], AWB_READER) if style else build_prompt(None, [fid], sharper=sharper, reader=AWB_READER)
     assert prompt == want
+
+
+def test_a_kept_reread_the_text_layer_overrules_still_says_it_was_reread(monkeypatch):
+    _mode(monkeypatch, "on")
+    monkeypatch.setattr(config, "TEMPLATE_COMBINE", True)
+    words = form()
+    g = tier_fields(AIR_WAYBILL, {"gross_weight": ("260.0", "260.0")}, "qwen", {"template_x": {"gross_weight": "300.0"}},
+                    PageText(layer=page_string(words), ocr=""), PageLayout(words, AIR_WAYBILL.fields),
+                    scan=_scan(layer=SimpleNamespace(source="text_layer")), template_reader="template_x", reread=FakeReread("250.0"))["gross_weight"]
+    assert g.value == "300.0" and g.tier == "review" and "template_text_disagrees" in g.reasons and "crop_reread" in g.reasons
+
+
+def test_the_recorded_reread_is_the_value_after_the_label_rules(monkeypatch, recorded):
+    # The report scores this value against the labels: unruled, a reread that is right once the rules apply would count as wrong.
+    _mode(monkeypatch, "shadow")
+    monkeypatch.setattr(config, "LABEL_RULES", True)
+    _tiers(WRONG, reread=FakeReread("\u201c250.0\u201d"))
+    assert recorded[0][0]["gross_weight"].value == '"250.0"'

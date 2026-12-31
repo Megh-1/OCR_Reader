@@ -14,7 +14,7 @@ from app.modules import crop_reread, read_trace
 from app.modules.crop_reread import Reread
 from app.modules.field_grounding import PageLayout
 from app.modules.grounding import PageText
-from app.modules.page_reader import AWB_READER
+from app.modules.page_reader import AWB_READER, build_prompt, build_skeleton_prompt
 from app.modules.page_tiers import tier_fields
 from app.modules.vlm_reader.engines import EngineSpec
 from scripts import trace_report
@@ -338,3 +338,63 @@ def test_a_kept_reread_never_releases_a_field_another_check_held(monkeypatch):
     on = _tiers(primary, {"glm": glm}, reread=FakeReread(None))
     assert on["rate_charge"].value == "2.50" and "crop_reread" in on["rate_charge"].reasons and off.tier == "review"
     assert on["total_charge"].tier == "review" and set(off.reasons) <= set(on["total_charge"].reasons)
+
+
+# ------------------------------------------------------------------------------------------------------- failures and side effects
+
+def _engine(handler, spec=SPEC):
+    return crop_reread.reader(_png(), spec, AWB_READER, transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.ConnectError])
+def test_an_engine_that_stops_answering_is_not_called_again_for_the_page(error):
+    # One call per field, each up to the engine's timeout, would outlast the batch job's own timeout and lose the whole document.
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise error("down", request=request)
+
+    read = _engine(handler)
+    first = read("gross_weight", "disagreement", GROSS_BOX, [])
+    second = read("chargeable_weight", "disagreement", GROSS_BOX, [])
+    assert len(calls) == 1 and first.value is None and second.value is None and second.attempts == () and second.seconds == 0.0
+
+
+def test_a_bad_reply_for_one_field_does_not_stop_the_next_reread():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]})
+
+    read = _engine(handler)
+    read("gross_weight", "disagreement", GROSS_BOX, [])
+    read("chargeable_weight", "disagreement", GROSS_BOX, [])
+    assert len(calls) == 2
+
+
+def test_an_unexpected_error_is_a_failed_reread_and_never_fails_the_page(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(crop_reread.page_reader, "read_page", boom)
+    r = crop_reread.reader(_png(), SPEC, AWB_READER)("gross_weight", "ungrounded", GROSS_BOX, [])
+    assert r.value is None and r.attempts == ("other_error",)
+
+
+@pytest.mark.parametrize("style, sharper", [(None, True), (None, False), ("skeleton", True)])
+def test_the_reread_asks_in_the_wording_of_the_engines_page_read(monkeypatch, style, sharper):
+    monkeypatch.setattr(config, "READER_PAGE_SHARPER", sharper)
+    fid = next(iter(AWB_READER.sharper))
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({fid: "x"})}}]})
+
+    spec = SPEC.model_copy(update={"prompt_style": style}) if style else SPEC
+    _engine(handler, spec)(fid, "disagreement", GROSS_BOX, [])
+    prompt = sent[0]["messages"][0]["content"][1]["text"]
+    want = build_skeleton_prompt([fid], AWB_READER) if style else build_prompt(None, [fid], sharper=sharper, reader=AWB_READER)
+    assert prompt == want

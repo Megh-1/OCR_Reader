@@ -127,7 +127,8 @@ with the **primary** page engine. It is a correlated read of the same model, nev
 * **Crop**: the field's box joined with its heading when that is close above or left of it, padded so the cell ruling shows, cut from the
   full-resolution image the template boxes are on (not the downscaled page the engines saw), and enlarged with LANCZOS to a 1000 px long
   edge (at most 3x). There is no new PDF render at a higher DPI.
-* **Read**: one call (`max_attempts=1`), the field alone, no normalising: punctuation, leading zeros and decimals stay as read.
+* **Read**: one call (`max_attempts=1`), the field alone, in the wording of the engine's page read, no normalising: punctuation, leading
+  zeros and decimals stay as read. After a timeout or a lost connection no further reread is sent for that page.
 * **Kept** only where the current value is not supported (rule, grounded, associated, as for the selector) and the reread's is. A blank,
   failed or equal reread changes nothing. A kept value is always `review` (`crop_reread`) and confirms no other field.
 

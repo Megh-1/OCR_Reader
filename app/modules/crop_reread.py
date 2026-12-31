@@ -11,20 +11,26 @@ normal review. The value is kept as read: no normalising, so punctuation, leadin
 from __future__ import annotations
 
 import io
+import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from PIL import Image
 
+from app import config
 from app.modules import page_reader
 from app.modules.page_layer import Box
+
+log = logging.getLogger(__name__)
 
 HEADING_REACH = 0.08  # a heading of the field this far above or left of its box (page fraction) is cut with it
 CELL_MARGIN = 0.012  # each side of the cell, so the ruling around it is in the crop (page fraction)
 MIN_LONG_EDGE_PX = 1000  # a smaller crop is enlarged to this long edge ...
 MAX_UPSCALE = 3.0  # ... by at most this factor
 MAX_ATTEMPTS = 1  # one extra read per field: a failed call is not retried
+# The engine did not answer at all: the page's later rereads are not sent, as each would wait out the same timeout inside one batch job
+ENGINE_DOWN = frozenset({"timeout", "transport"})
 
 
 @dataclass(frozen=True)
@@ -74,19 +80,30 @@ RereadFn = Callable[[str, str, Box, Sequence[Box]], Reread]
 
 
 def reader(png: bytes, spec, fields: page_reader.ReaderFields, transport=None) -> RereadFn:
-    """The reread page_tiers calls: (field id, trigger, the field's box, its heading boxes) -> Reread. `png` is the image the boxes are on."""
+    """The reread page_tiers calls: (field id, trigger, the field's box, its heading boxes) -> Reread. `png` is the image the boxes are on.
+    One per page: once the engine stops answering, every later field is a failed reread with no call."""
+    # Ask in the wording of the engine's page read (page_pipeline.read_pages)
+    skeleton = spec.prompt_style == "skeleton"
+    down = False
 
     def read(fid: str, trigger: str, box: Box, headings: Sequence[Box]) -> Reread:
+        nonlocal down
         t0 = time.time()
         area = crop_box(box, headings)
-        if area is None:
+        if area is None or down:
             return Reread(fid, trigger, None, (), 0.0)
         try:
             image = cut(png, area)
         except (OSError, ValueError):  # an image PIL cannot open or cut is this field's failed reread, never the page's
             return Reread(fid, trigger, None, ("decode_failure",), round(time.time() - t0, 2))
-        size = Image.open(io.BytesIO(image)).size
-        got = page_reader.read_page(image, spec, only=[fid], reader=fields, transport=transport, normalise=False, max_attempts=MAX_ATTEMPTS)
+        try:
+            size = Image.open(io.BytesIO(image)).size
+            got = page_reader.read_page(image, spec, only=[fid], reader=fields, transport=transport, normalise=False, max_attempts=MAX_ATTEMPTS,
+                                        skeleton=skeleton, sharper=config.READER_PAGE_SHARPER and not skeleton)
+        except Exception as exc:  # noqa: BLE001 - an extra read must never cost the page its normal result
+            log.warning("crop reread failed (%s)", type(exc).__name__)
+            return Reread(fid, trigger, None, ("other_error",), round(time.time() - t0, 2))
+        down = bool(got.attempt_log) and got.attempt_log[-1] in ENGINE_DOWN
         value = got.fields[fid].value if got.ok and fid in got.fields else None
         return Reread(fid, trigger, value, tuple(got.attempt_log), round(time.time() - t0, 2), size)
 

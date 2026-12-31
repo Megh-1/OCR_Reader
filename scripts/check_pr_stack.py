@@ -12,6 +12,9 @@ The rule is also checked the other way: an open PR that contains P's commits but
 as a warning. That catches the upper PR being opened first, when its own check had no lower PR to compare against. It
 is a warning because the mistake is in the other PR, and that PR fails when it next runs.
 
+If the lower PR gets a new commit after the upper one was branched, neither head contains the other. Commits that both
+PRs would show in their diffs are then reported as a warning: history alone does not say which PR is the upper one.
+
 Usage:
     python scripts/check_pr_stack.py            # every open PR (a local audit)
     python scripts/check_pr_stack.py --pr 31    # one PR (what CI runs)
@@ -60,6 +63,34 @@ def base_sha(pr: PullRequest) -> str:
     return result.stdout.strip()
 
 
+def shared_commits(a: PullRequest, b: PullRequest) -> int:
+    """Commits that appear in both PRs' diffs: in both heads, in neither base, and not already on main."""
+    common = _git("merge-base", "--all", a.head_sha, b.head_sha)
+    if common.returncode == 1:  # unrelated histories
+        return 0
+    if common.returncode != 0:
+        raise RuntimeError(
+            f"git cannot compare #{a.number} and #{b.number}: {common.stderr.strip()}"
+        )
+
+    def count(excluded: list[str]) -> int:
+        result = _git("rev-list", "--count", *common.stdout.split(), "--not", *excluded)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"git cannot list the commits #{a.number} and #{b.number} share: {result.stderr.strip()}"
+            )
+        return int(result.stdout)
+
+    main = "refs/remotes/origin/main"
+    on_main = (
+        [main] if _git("rev-parse", "--verify", "-q", main).returncode == 0 else []
+    )
+    # Most pairs share only what is on main: stop there, so a full local audit stays quick.
+    if on_main and not count(on_main):
+        return 0
+    return count([base_sha(a), base_sha(b), *on_main])
+
+
 def open_pull_requests(repo: str | None) -> list[PullRequest]:
     cmd = [
         "gh",
@@ -74,10 +105,13 @@ def open_pull_requests(repo: str | None) -> list[PullRequest]:
     ]
     if repo:
         cmd += ["-R", repo]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    # Fails closed: without the list nothing was checked. gh's stderr says why (auth, rate limit, outage).
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"gh pr list failed: {result.stderr.strip()}")
     return [
         PullRequest(p["number"], p["headRefName"], p["headRefOid"], p["baseRefName"])
-        for p in json.loads(out)
+        for p in json.loads(result.stdout)
     ]
 
 
@@ -105,6 +139,11 @@ def check(pr: PullRequest, others: list[PullRequest]) -> tuple[list[str], list[s
             warnings.append(
                 f"open #{q.number} ({q.head_ref} -> {q.base_ref}) contains this PR's commits but is not stacked on it; "
                 f"#{q.number} should target {pr.head_ref}"
+            )
+        elif count := shared_commits(pr, q):
+            warnings.append(
+                f"#{pr.number} and open #{q.number} ({q.head_ref}) share {count} commit(s) that neither base has; "
+                f"if one was built on the other, stack it on that branch"
             )
     if not is_ancestor(base, pr.head_sha):
         warnings.append(

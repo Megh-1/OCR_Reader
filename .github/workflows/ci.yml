@@ -79,7 +79,6 @@ jobs:
       - name: Tests
         run: python -m pytest -q -p no:cacheprovider -rfs --durations=15
 
-  # An open PR that carries another open PR's commits must be stacked on it (scripts/check_pr_stack.py).
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

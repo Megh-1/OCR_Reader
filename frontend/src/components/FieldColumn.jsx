@@ -35,7 +35,9 @@ export function FieldColumn({ group: g, field, batchId, onChanged }) {
       await onChanged(message ?? note);
       setEdits({});
     } catch (err) {
-      setError(errorLines(err).join('; '));
+      // 409: a value here was settled by someone else. Reload; edits not yet saved are kept for the entries that remain.
+      if (err.status === 409) await onChanged(errorLines(err).join('; '));
+      else setError(errorLines(err).join('; '));
     } finally {
       setBusy(false);
     }

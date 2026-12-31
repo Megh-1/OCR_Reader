@@ -261,6 +261,11 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
             if field.tier == "auto":
                 field.tier = "spot_check"
                 field.reasons.append("cropped_layout")
+    if config.OCR_BACKEND == "paddleocr" and text_layer is None:
+        for field in tiers.values():
+            if field.tier == "auto":
+                field.tier = "spot_check"
+                field.reasons.append("experimental_ocr")
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,
         engines_used=[r.engine for r in reads], crop_fields=crop.fields if crop else None,

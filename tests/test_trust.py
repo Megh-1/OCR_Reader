@@ -134,6 +134,19 @@ def test_a_trusted_field_is_approved_as_auto_without_a_queue_entry(client, uniqu
     assert stored["approval_tier"] == "auto" and stored["auto_basis"] == "trusted_field"
 
 
+def test_experimental_scan_cannot_inherit_trust(client, unique_doc_type, ocr, nothing_blocks, monkeypatch):
+    from app import config
+    from app.modules import paddle_ocr
+
+    monkeypatch.setattr(config, "OCR_BACKEND", "paddleocr")
+    monkeypatch.setattr(paddle_ocr, "read", lambda image: ())
+    save_template(client, unique_doc_type, name_field(None))
+    _check(unique_doc_type, "name", CLEAN)
+    page = process(client, unique_doc_type, 97)
+    assert page["result"]["fields"]["name"]["approval_tier"] == "spot_check"
+    assert len(page["spot_check_queue_ids"]) == 1
+
+
 def test_an_untrusted_field_is_still_a_spot_check(client, unique_doc_type, ocr):
     save_template(client, unique_doc_type, name_field(None))
     _check(unique_doc_type, "name", CLEAN - 1)

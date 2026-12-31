@@ -57,6 +57,14 @@ def test_an_unmatched_page_is_read_by_the_page_engines_and_stored_with_evidence(
     assert page.review_queue_id is None
 
 
+def test_experimental_scan_needs_review_even_when_both_engines_agree(page_mode, monkeypatch):
+    monkeypatch.setattr(config, "OCR_BACKEND", "paddleocr")
+    monkeypatch.setattr(page_pipeline, "read_pages", lambda *args: [_read(e, {"awb_number": GOOD_AWB}) for e in ("page_a", "page_b")])
+    page = pipeline.process_page(_page(), 0, None)
+    assert page.result.fields["awb_number"].approval_tier == "spot_check"
+    assert page.spot_check_queue_ids
+
+
 def test_one_engine_down_the_others_still_read_the_page_but_nothing_is_auto(page_mode, monkeypatch):
     monkeypatch.setattr(page_pipeline, "read_pages", lambda specs, b, t, *_reader: [_read("page_a", {"awb_number": GOOD_AWB}), _read("page_b", {}, ok=False)])
     page = pipeline.process_page(_page(), 0, None)

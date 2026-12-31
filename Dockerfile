@@ -31,6 +31,9 @@ WORKDIR /app
 # (faker, ruff), a few MB the runtime never imports, so that the test stage and the runtime share one tested set.
 COPY requirements-lock.txt .
 RUN pip install --no-cache-dir -r requirements-lock.txt
+ARG INSTALL_PADDLEOCR=0
+COPY requirements-paddleocr.txt .
+RUN if [ "$INSTALL_PADDLEOCR" = "1" ]; then pip install --no-cache-dir --no-deps -r requirements-paddleocr.txt; fi
 
 
 FROM base AS test

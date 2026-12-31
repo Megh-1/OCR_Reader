@@ -131,11 +131,21 @@ def resolve_field_review(queue_id: int, confirmed_value: str, actor: str = audit
         session.commit()  # one transaction: both writes land together or neither does
 
 
+def lock_results(session, result_ids) -> None:
+    """Every writer of a result's `fields` rewrites the whole dict, so each takes the row lock before reading it. Lock order, to
+    avoid deadlocks: queue entries first, then results, each by id."""
+    session.execute(
+        select(ExtractionResultRecord.id).where(ExtractionResultRecord.id.in_(list(result_ids)))
+        .order_by(ExtractionResultRecord.id).with_for_update()
+    )
+
+
 def apply_confirmed_value(session, row: ReviewQueueRecord, confirmed_value: str, via: str, actor: str = audit.SYSTEM) -> None:
     """The write shared by a person's single resolution and a bulk accept. The caller commits."""
     payload_model = FieldReviewPayload if row.entry_type == "field_review" else SpotCheckPayload
     payload = payload_model.model_validate(row.payload)
 
+    lock_results(session, [payload.extraction_result_id])
     result_row = session.get(ExtractionResultRecord, payload.extraction_result_id)
     if result_row is None:
         raise ReviewQueueError(f"extraction result {payload.extraction_result_id} not found")

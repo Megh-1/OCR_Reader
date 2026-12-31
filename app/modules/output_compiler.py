@@ -270,7 +270,16 @@ def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate, 
     have the Review queue keep asking for a value that's already fixed.
     """
     with SessionLocal() as session:
-        record = session.get(ExtractionResultRecord, result_id)
+        # Locks, in the same order as a review save (queue entry, then result), so neither overwrites the other's write.
+        waiting = session.execute(
+            select(ReviewQueueRecord).where(
+                ReviewQueueRecord.status == "pending",
+                ReviewQueueRecord.entry_type.in_(("field_review", "spot_check")),
+                ReviewQueueRecord.payload["extraction_result_id"].astext == str(result_id),
+                ReviewQueueRecord.payload["field_id"].astext == field_id,
+            ).order_by(ReviewQueueRecord.id).with_for_update()
+        ).scalars().all()
+        record = session.get(ExtractionResultRecord, result_id, with_for_update=True)
         if record is None:
             raise HTTPException(status_code=404, detail=f"No result found for id {result_id}")
         if field_id not in record.fields:
@@ -294,17 +303,10 @@ def correct_result_field(result_id: int, field_id: str, body: FieldValueUpdate, 
         if not any(f["needs_review"] for f in updated_fields.values()):
             record.overall_status = "complete"
 
-        pending = session.execute(
-            select(ReviewQueueRecord).where(
-                ReviewQueueRecord.status == "pending",
-                ReviewQueueRecord.entry_type.in_(("field_review", "spot_check")),
-            )
-        ).scalars().all()
-        for row in pending:
-            if row.payload.get("extraction_result_id") == result_id and row.payload.get("field_id") == field_id:
-                row.status = "resolved"
-                row.resolved_at = datetime.now(timezone.utc)
-                row.resolution = {"entry_type": row.entry_type, "confirmed_value": body.value}
+        for row in waiting:
+            row.status = "resolved"
+            row.resolved_at = datetime.now(timezone.utc)
+            row.resolution = {"entry_type": row.entry_type, "confirmed_value": body.value}
 
         # A value approved as `auto` because its field was trusted, and then corrected by a person, is exactly the
         # error the trust has to hear about. It has no queue entry to resolve, so one is written already resolved:

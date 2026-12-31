@@ -1,13 +1,22 @@
 """A review save that is retried, or that arrives from a screen opened before someone else resolved the entry (10-day Day 7).
 Synthetic values only."""
 
+import threading
 import uuid
 
+import pytest
 from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models.audit import AuditEventRecord
 from app.models.engine_selection import LabelledExampleRecord
+from app.models.extraction_result import ExtractionResultRecord
+from app.models.review_queue import ReviewQueueRecord
+from app.modules import audit, housekeeping, output_compiler, review_groups, review_queue
+from app.modules.auth import ANONYMOUS
+from app.modules.evidence import evidence_for
+from app.modules.review_groups import BulkRefusedError
+from app.schemas.extraction_result import FieldValueUpdate
 from tests.test_review_actions import _result, _row, _spot, _value
 
 
@@ -59,3 +68,89 @@ def test_a_stale_confirm_after_a_correction_is_refused(client):
     assert client.patch(f"/review/{qid}", json={"confirmed_value": "ACME TEST LTD"}).status_code == 200
     assert client.patch(f"/review/{qid}", json={"confirmed_value": "ACME SYNTHETIC"}).status_code == 409  # the machine value, confirmed late
     assert _value(rid, "shipper_name") == "ACME TEST LTD"
+
+
+def _race(monkeypatch, first, second):
+    """Runs `first` up to just before its commit (at its audit event), starts `second`, then lets `first` finish.
+    Returns what each raised (None when it succeeded). `second` must not be able to finish while `first` is open."""
+    paused, release = threading.Event(), threading.Event()
+    real = audit.record
+
+    def record(session, *args, **kwargs):
+        real(session, *args, **kwargs)
+        if threading.current_thread().name == "first":
+            paused.set()
+            assert release.wait(10)
+
+    monkeypatch.setattr(audit, "record", record)
+    raised = {"first": None, "second": None}
+
+    def run(name, fn):
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 - handed to the test to assert on
+            raised[name] = exc
+
+    threads = [threading.Thread(target=run, args=(n, f), name=n) for n, f in (("first", first), ("second", second))]
+    threads[0].start()
+    assert paused.wait(10)
+    threads[1].start()
+    threads[1].join(1.5)  # long enough to reach the database; with the lock it is still waiting there
+    release.set()
+    for thread in threads:
+        thread.join(15)
+        assert not thread.is_alive()
+    return raised["first"], raised["second"]
+
+
+def _named(result_id):
+    """The results screen returns the stored field, which (as every real result does) has to carry its own id."""
+    with SessionLocal() as session:
+        row = session.get(ExtractionResultRecord, result_id)
+        row.fields = {fid: {**f, "field_id": fid} for fid, f in row.fields.items()}
+        session.commit()
+    return result_id
+
+
+def _two_fields():
+    rid = _result(f"save_{uuid.uuid4().hex}", {"shipper_name": "ACME SYNTHETIC", "consignee_name": "BETA SYNTHETIC"})
+    _named(rid)
+    return rid, _spot(rid, "shipper_name", "ACME SYNTHETIC"), _spot(rid, "consignee_name", "BETA SYNTHETIC")
+
+
+def _save(queue_id, value):
+    return lambda: review_queue.resolve_field_review(queue_id, value, actor="one")
+
+
+def _on_results_screen(result_id, field_id, value):
+    return lambda: output_compiler.correct_result_field(result_id, field_id, FieldValueUpdate(value=value), ANONYMOUS)
+
+
+def test_two_concurrent_saves_of_one_entry_run_one_after_the_other(monkeypatch):
+    rid, qid = _entry()
+    first, second = _race(monkeypatch, _save(qid, "ACME TEST LTD"), _save(qid, "OTHER NAME"))
+    assert first is None and isinstance(second, review_queue.ReviewConflictError)
+    assert _value(rid, "shipper_name") == "ACME TEST LTD" and len(_events(rid)) == 1
+
+
+def test_concurrent_saves_of_two_fields_of_one_result_keep_both(monkeypatch):
+    rid, shipper, consignee = _two_fields()
+    assert _race(monkeypatch, _save(shipper, "ACME TEST LTD"), _save(consignee, "BETA TEST LTD")) == (None, None)
+    assert (_value(rid, "shipper_name"), _value(rid, "consignee_name")) == ("ACME TEST LTD", "BETA TEST LTD")
+
+
+@pytest.mark.parametrize("field_id", ["shipper_name", "consignee_name"])
+def test_a_results_screen_correction_waits_for_a_save_in_flight(monkeypatch, field_id):
+    rid, shipper, _ = _two_fields()
+    assert _race(monkeypatch, _save(shipper, "ACME TEST LTD"), _on_results_screen(rid, field_id, "LATER NAME")) == (None, None)
+    assert _value(rid, field_id) == "LATER NAME"  # the later, deliberate correction
+    if field_id != "shipper_name":
+        assert _value(rid, "shipper_name") == "ACME TEST LTD"
+    assert _row(shipper)[1]["confirmed_value"] == "ACME TEST LTD"  # the entry keeps the answer that resolved it
+
+
+def test_a_review_save_waits_for_a_results_screen_correction_in_flight(monkeypatch):
+    rid, shipper, _ = _two_fields()
+    first, second = _race(monkeypatch, _on_results_screen(rid, "shipper_name", "LATER NAME"), _save(shipper, "ACME TEST LTD"))
+    assert first is None and isinstance(second, review_queue.ReviewConflictError)
+    assert _value(rid, "shipper_name") == "LATER NAME"

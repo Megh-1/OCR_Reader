@@ -1,9 +1,11 @@
 """Synthetic packets and worker recovery. No real PDFs or model server."""
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from app import config
 from app.modules import batch, page_routing
 from app.modules.pipeline import PageResult
 from tests.test_batch import image, redis_conn, run_worker, status, submit  # noqa: F401
@@ -84,6 +86,27 @@ def test_worker_accounts_for_every_page_and_supports_full_read(client, redis_con
     assert [call.args[1] for call in read.call_args_list] == ([0, 1, 2] if read_all_pages else [1, 2])
     assert state["summary"]["attachments_skipped"] == (0 if read_all_pages else 1)
     assert "routing_s" in doc["result"]["batch_timing"]
+
+
+@pytest.mark.parametrize("read_all_pages", [False, True])
+def test_client_api_passes_read_all_pages_to_the_worker(client, redis_conn, monkeypatch, read_all_pages):
+    monkeypatch.setattr(config, "INTEGRATION_API_ENABLED", True)
+    monkeypatch.setattr(batch, "PAGE_ROUTING", "skip_attachments")
+    monkeypatch.setattr(batch, "_check_inference", lambda: None)
+    monkeypatch.setattr(batch, "prepare_document", lambda *_: ([b"1", b"2", b"3"],
+                         SimpleNamespace(filename="packet.pdf", page_count=3), [None] * 3))
+    monkeypatch.setattr(page_routing, "_ocr_lines", Mock(side_effect=[COVER, AWB, GOODS]))
+    read = Mock(side_effect=lambda _data, index, _type, _layer, **kw: PageResult(
+        page_index=index, confirmed=False, reason="no_match"))
+    monkeypatch.setattr(batch, "process_page", read)
+    form = {"read_all_pages": "true"} if read_all_pages else {}
+    for headers in ({}, {"Idempotency-Key": f"key-{uuid.uuid4().hex}"}):  # both submit paths
+        read.reset_mock()
+        page_routing._ocr_lines.side_effect = [COVER, AWB, GOODS]
+        res = client.post("/api/v1/awbs", files={"file": image("packet.pdf")}, data=form, headers=headers)
+        assert res.status_code == 202
+        run_worker(redis_conn)
+        assert [call.args[1] for call in read.call_args_list] == ([0, 1, 2] if read_all_pages else [1, 2])
 
 
 def test_retry_reuses_saved_plan_and_skipped_page_export(client, redis_conn, monkeypatch):

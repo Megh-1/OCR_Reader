@@ -204,6 +204,11 @@ def test_report_accounts_for_every_page_and_target():
     assert trace_report.healthy(rep) == []
 
 
+def test_a_labelled_document_absent_from_the_batch_blocks_promotion():
+    rep = trace_report.report([_record(0)], _status(n=1), {"doc0": "digital", "doc1": "scan"}, _labels(["doc0", "doc1"], awb_number=GOOD_AWB))
+    assert "pages_documents_missing=1" in trace_report.healthy(rep)
+
+
 def test_identical_output_pages_are_joined_by_position_not_value():
     wrong = _record(1, final={"awb_number": "176-05077439"})
     rep = trace_report.report([_record(0), wrong], _status(n=2), {"doc0": "digital", "doc1": "digital"}, _labels(["doc0", "doc1"], awb_number=GOOD_AWB))

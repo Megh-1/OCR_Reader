@@ -30,7 +30,7 @@ try:  # imported as scripts.trace_report (tests) or from scripts/ on sys.path (b
 except ImportError:  # pragma: no cover
     from dev_diagnostics import FIELDS, mismatch
 
-PAGE_COUNTS = ("expected", "traced", "missing", "duplicated", "raised", "unexpected", "foreign_records", "documents_failed")
+PAGE_COUNTS = ("expected", "traced", "missing", "duplicated", "raised", "unexpected", "foreign_records", "documents_failed", "documents_missing")
 TRANSITIONS = ("unchanged", "right_to_wrong", "wrong_to_right", "wrong_to_other_wrong")
 STAGES = ("raw_primary", "post_label_rules", "post_fallback", "post_template", "final")
 CATEGORIES = ("scored", "other")
@@ -83,6 +83,8 @@ def report(traces: Iterable[dict], status: dict, kinds: Mapping[str, str], label
         by_page[t["position"], t["page_index"]].append(t)
     pages: Counter[str] = Counter({name: 0 for name in PAGE_COUNTS})  # every count reported, zeros included
     pages["foreign_records"] = foreign
+    # A labelled document the batch does not have would otherwise drop its targets from every count without a sign of it.
+    pages["documents_missing"] = len(set(kinds) - {Path(d["filename"]).stem for d in docs.values()})
     chosen: dict[tuple[int, int], dict] = {}
     for position, d in docs.items():
         pages["documents_failed"] += int(d.get("status") != "completed")
@@ -200,7 +202,7 @@ def report(traces: Iterable[dict], status: dict, kinds: Mapping[str, str], label
 def healthy(rep: dict) -> list[str]:
     """Why a traced run may not be promoted: an incomplete grid or any failed reader call. Empty = healthy."""
     p, problems = rep["pages"], []
-    for name in ("missing", "raised", "unexpected", "duplicated"):
+    for name in ("missing", "raised", "unexpected", "duplicated", "documents_missing"):
         if p.get(name):
             problems.append(f"pages_{name}={p[name]}")
     bad = sum(c["count"] for c in rep["calls"] if c["outcome"] in ("failed", "missing_call", "not_attempted"))

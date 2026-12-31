@@ -188,3 +188,14 @@ def test_halves_reads_each_part_and_a_part_value_replaces_the_whole_page_one():
     assert r.fields["carrier"].value == "UPPER"  # the part's own non-empty value wins
     assert r.fields["total_prepaid"].value == "1.00"  # an empty part value leaves the whole-page one
     assert top and bottom and set(top) | set(bottom) == set(pr.FIELD_IDS)
+
+
+def test_max_attempts_reaches_every_call_of_a_halves_read():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(503)
+
+    _read(handler, halves=True, max_attempts=1)
+    assert len(calls) == 3  # the whole page, the upper part, the lower part

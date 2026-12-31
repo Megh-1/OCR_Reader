@@ -147,6 +147,13 @@ def test_benchmark_detects_missed_later_waybill_and_invalid_page_inventory(monke
         score_page_routing.compare(baseline, routed, manifest, expected)
 
 
+@pytest.mark.parametrize("number", ["157-12345675", "157-1234 5675", "157 DEL 12345675", "157-DEL-1234 5675"])
+def test_an_awb_number_in_any_printed_form_keeps_the_page(number):
+    # The form prints the serial in two groups of four; a page carrying it is not safely an attachment.
+    route = page_routing.classify(COVER + [(number, .91, 87)])
+    assert route.classification == "uncertain" and not route.skip_candidate
+
+
 def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):
     batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
     with SessionLocal() as session:

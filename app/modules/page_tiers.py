@@ -88,8 +88,13 @@ def _equal(f, a: str, b: str) -> bool:
     return values_agree(f.id, a, b, compare_as) or validators.same_after_normalising(validators.comparison_kind(getattr(f, "validator", None), compare_as), a, b)
 
 
-def _select(template, values, primary_engine, others, page_engines, page: PageText, layout, boxes, scan, template_reader):
-    """CANDIDATE_SELECTOR: the selector's choice per field, on evidence about that field alone (candidate_selector.py)."""
+def _reliably_placed(scan, fid: str) -> bool:
+    """The matched template places this field: its anchors were found, the alignment fitted, and the field's box is its own."""
+    return scan is not None and scan.anchors_passed and scan.aligned and fid in scan.assignments and not scan.contested(fid)
+
+
+def _evidence(template, page: PageText, layout, boxes, scan, others, template_reader):
+    """(grounded, associated) for a field's candidate value, on evidence about that field alone (CANDIDATE_SELECTOR, CROP_REREAD)."""
     by_id = {f.id: f for f in template.fields}
     box_reads = others.get(template_reader or "", {}) if scan is not None and scan.anchors_passed and scan.aligned else {}
 
@@ -107,22 +112,61 @@ def _select(template, values, primary_engine, others, page_engines, page: PageTe
         return (fid in box_reads and fid in scan.assignments and fid not in scan.registered and not scan.contested(fid)
                 and _equal(by_id[fid], box_reads.get(fid) or "", v))
 
+    return grounded, associated
+
+
+def _select(template, values, primary_engine, others, page_engines, page: PageText, layout, boxes, scan, template_reader):
+    """CANDIDATE_SELECTOR: the selector's choice per field, on evidence about that field alone (candidate_selector.py)."""
+    by_id = {f.id: f for f in template.fields}
+    grounded, associated = _evidence(template, page, layout, boxes, scan, others, template_reader)
     return candidate_selector.select(
         [f.id for f in template.fields], primary_engine, values, {n: others[n] for n in page_engines},
         rule_fails=lambda vals: _fails_own_rule(_validate(template, vals)), grounded=grounded, associated=associated,
         equal=lambda fid, a, b: _equal(by_id[fid], a, b))
 
 
+def _reread(template, values, others, page_engines, page: PageText, layout, boxes, scan, template_reader, skip, read):
+    """CROP_REREAD: one reread of each reliably placed field the readers are unsure of (crop_reread.py). Returns ({field id: Reread},
+    {field id: value to keep}); a value is kept only where the current one is not supported and the reread's is."""
+    by_id = {f.id: f for f in template.fields}
+    grounded, associated = _evidence(template, page, layout, boxes, scan, others, template_reader)
+
+    def supported(fid: str, v: str) -> bool:
+        return bool(v.strip()) and fid not in _fails_own_rule(_validate(template, {**values, fid: v})) and grounded(fid, v) and associated(fid, v)
+
+    reads, keep = {}, {}
+    for f in template.fields:
+        current = values.get(f.id, "")
+        if f.id in skip or not _reliably_placed(scan, f.id):
+            continue  # without reliable alignment the field takes its normal review
+        votes = [others[n].get(f.id) or "" for n in page_engines]
+        if any(v.strip() and not _equal(f, v, current) for v in votes):
+            trigger = "disagreement"
+        elif current.strip() and not grounded(f.id, current):
+            trigger = "ungrounded"
+        else:
+            continue
+        headings = [label.box for label in (layout.labels if layout is not None else []) if f.id in label.fields]
+        r = reads[f.id] = read(f.id, trigger, scan.assignments[f.id].drawn_box, headings)
+        if r.value is None or not r.value.strip() or _equal(by_id[f.id], r.value, current):
+            continue  # failed, blank (never erases) or the same value: a correlated read confirms nothing
+        new = label_rules.apply(template, {f.id: r.value})[f.id] if config.LABEL_RULES else r.value
+        if supported(f.id, new) and not supported(f.id, current):
+            keep[f.id] = new
+    return reads, keep
+
+
 def tier_fields(
     template, primary: Mapping[str, tuple[str, str]], primary_engine: str, others: Mapping[str, Mapping[str, str]], page: PageText,
     layout: Optional[PageLayout] = None, boxes: Optional[Mapping[str, list]] = None, scan=None, template_reader: Optional[str] = None,
-    page_engines: Sequence[str] = (),
+    page_engines: Sequence[str] = (), reread=None,
 ) -> dict[str, TieredField]:
     """`primary`: {field id: (value, source_text)}; `others`: {engine name: {field id: value}} for the second readers (page engines and/or a
     crop engine). `template` is anything with .fields and .checks (a TemplateOut or the seed's TemplateIn). `layout` is the page's words with
     their headings (without it nothing can be auto); `boxes` the matched template's field boxes on the same image. `scan` is the matched
     template's box_assign.TemplateScan of the page and `template_reader` the name its read has in `others` (TEMPLATE_COMBINE and
-    TEMPLATE_BOX_ASSOCIATION, config.py). `page_engines` names the other page engines in `others` (SECOND_READER_FALLBACK)."""
+    TEMPLATE_BOX_ASSOCIATION, config.py). `page_engines` names the other page engines in `others` (SECOND_READER_FALLBACK). `reread` is
+    crop_reread.reader(...) when CROP_REREAD is not off: it is called at most once per field."""
     values = {f.id: primary.get(f.id, ("", ""))[0] or "" for f in template.fields}
     completed: frozenset[str] = frozenset()
     if config.LABEL_RULES:  # every reader's values say the same thing about a field before they are compared (docs/label-rules.md)
@@ -131,6 +175,7 @@ def tier_fields(
         others = {name: label_rules.apply(template, vals) for name, vals in others.items()}
     read_trace.stage("post_label_rules", values)
     selector_on = config.CANDIDATE_SELECTOR == "on"
+    reread_on = reread is not None and config.CROP_REREAD == "on"
     before = _validate(template, values) if config.SECOND_READER_FALLBACK else None
     taken = _take_second_reader(template, values, others, [n for n in page_engines if n in others]) if config.SECOND_READER_FALLBACK else {}
     read_trace.stage("post_fallback", values)
@@ -153,11 +198,22 @@ def tier_fields(
                 if s.changed:
                     values[fid], selected[fid] = s.value, s.engine
             taken = {**taken, **selected}  # handled as a fallback: the readers disagree, so it is review and confirms no other field
+    reread_kept: dict[str, str] = {}  # CROP_REREAD=on: the fields whose value the reread replaced
+    unreread = None  # the findings on the values as they stood before a reread replaced any
+    if reread is not None and config.CROP_REREAD != "off":
+        reads, keep = _reread(template, values, others, [n for n in page_engines if n in others], page, layout, boxes, scan, template_reader,
+                              set(taken), reread)
+        read_trace.rereads(reads, keep, dict(values))
+        if reread_on:
+            unreread = _validate(template, values)
+            for fid, v in keep.items():
+                values[fid], reread_kept[fid] = v, f"{primary_engine}_reread"
+            taken = {**taken, **reread_kept}  # the same model read it again: review, and it confirms no other field
     contract_review = label_rules.review_reasons(template, values, page.layer or page.ocr)
     summary = _validate(template, values)
     rule_findings = {fid: list(r.reasons) for fid, r in summary.flagged.items()}
     # A value taken from the second reader clears no finding on another field, and its passing a check confirms no other field
-    for prior, replaced in ((before, fallback), (unselected, selected)):
+    for prior, replaced in ((before, fallback), (unselected, selected), (unreread, reread_kept)):
         for fid, r in prior.flagged.items() if replaced else ():
             if fid not in taken:
                 rule_findings[fid] = list(dict.fromkeys([*rule_findings.get(fid, []), *r.reasons]))
@@ -236,7 +292,8 @@ def tier_fields(
         engines = [primary_engine, *same]
         if f.id in taken:  # the primary engine read something else, so the readers disagree whoever else gave this value
             agreed, tier, engines = False, "review", [taken[f.id], *(n for n in same if n != taken[f.id])]
-            reasons = [*dict.fromkeys([*rules, "candidate_selected" if f.id in selected else "second_reader_used"])]
+            why = "crop_reread" if f.id in reread_kept else "candidate_selected" if f.id in selected else "second_reader_used"
+            reasons = [*dict.fromkeys([*rules, why])]
         if f.id in completed and tier == "auto":  # put together from another field's text: no reader gave this value for this field
             tier, reasons = "spot_check", ["completed_by_label_rule"]
         if f.id in contract_review and tier == "auto":

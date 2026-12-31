@@ -264,9 +264,10 @@ def _call(spec: EngineSpec, image_b64: str, prompt: str, schema: Optional[dict],
 
 def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None, only: Optional[list[str]] = None,
               max_long_edge: int = PAGE_MAX_LONG_EDGE_PX, transport=None, normalise: bool = False, sharper: bool = False,
-              halves: bool = False, part: Optional[str] = None, skeleton: bool = False, reader: ReaderFields = AWB_READER) -> PageRead:
+              halves: bool = False, part: Optional[str] = None, skeleton: bool = False, reader: ReaderFields = AWB_READER,
+              max_attempts: int = 2) -> PageRead:
     """Read one page image with one engine. Never raises. `normalise`, `sharper`, `halves` are the measured variants (see docs/reader-results.md).
-    `reader`: the document type's fields and wording (the default document type's when not given)."""
+    `reader`: the document type's fields and wording (the default document type's when not given). `max_attempts`: calls before giving up."""
     if halves and part is None and reader.bottom:
         return _read_with_halves(png, spec, layer_text=layer_text, only=only, max_long_edge=max_long_edge, transport=transport, normalise=normalise,
                                  sharper=sharper, reader=reader)
@@ -282,7 +283,7 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
         return result
     prompt, schema = ((build_skeleton_prompt(only, reader), None) if skeleton
                       else (build_prompt(layer_text, only, sharper=sharper, part=part, reader=reader), build_schema(only, reader)))
-    for attempt in (1, 2):
+    for attempt in range(1, max_attempts + 1):
         result.attempts = attempt
         try:
             reply = _call(spec, image_b64, prompt, schema, transport, reader.schema_name)

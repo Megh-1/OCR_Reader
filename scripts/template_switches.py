@@ -11,6 +11,7 @@ are started with.
     C    B, with the levers of docs/error-levers.md on (TEXT_LAYER_FORMATTING=1, SECOND_READER_FALLBACK=1, LABEL_RULES=1; all 0 in A and B)
     C_SHADOW  C with CANDIDATE_SELECTOR=shadow: the same responses as C, the selector's choice only in the read trace
     C_SELECT  C with CANDIDATE_SELECTOR=on: the selector's choice is kept, always for review (off in A, B and C)
+    C_REREAD  C with CROP_REREAD=on (selector off): one reread of an uncertain, reliably placed field's cell, kept for review only
     env  every switch taken from the environment, each of which must be set: for any other combination
 
 Scripts with the option: eval_configs.py (the dev replay), loop_taxonomy.py, evaluate_forms.py, evaluate_layer_registration.py,
@@ -27,7 +28,7 @@ import os
 import sys
 
 _LEVERS_OFF = {"TEXT_LAYER_FORMATTING": "0", "SECOND_READER_FALLBACK": "0", "LABEL_RULES": "0"}
-_SELECTOR_OFF = {"CANDIDATE_SELECTOR": "off"}  # V14 Day 2: off in A, B and C; C_SHADOW records it, C_SELECT keeps its choice
+_SELECTOR_OFF = {"CANDIDATE_SELECTOR": "off", "CROP_REREAD": "off"}  # V14 Days 2 and 3: off in A, B and C (C_SHADOW, C_SELECT, C_REREAD)
 CONFIGS: dict[str, dict[str, str]] = {
     "A": {"TEMPLATE_ASSIGN": "crop", "TEMPLATE_COMBINE": "0", "TEMPLATE_BOX_ASSOCIATION": "0", "TEMPLATE_HINT_FALLBACK": "0", "EXPAND_GOODS_CELL": "0",
           **_LEVERS_OFF, **_SELECTOR_OFF},
@@ -37,6 +38,7 @@ CONFIGS: dict[str, dict[str, str]] = {
 CONFIGS["C"] = {**CONFIGS["B"], **{k: "1" for k in _LEVERS_OFF}}
 CONFIGS["C_SHADOW"] = {**CONFIGS["C"], "CANDIDATE_SELECTOR": "shadow"}
 CONFIGS["C_SELECT"] = {**CONFIGS["C"], "CANDIDATE_SELECTOR": "on"}
+CONFIGS["C_REREAD"] = {**CONFIGS["C"], "CROP_REREAD": "on"}
 KEYS = tuple(CONFIGS["A"])
 CHOICES = (*CONFIGS, "env")
 

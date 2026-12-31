@@ -114,3 +114,29 @@ The primary is kept unless it is unsupported and exactly one other candidate is 
 
 `scripts/trace_report.py` counts `post_template -> selector` transitions (all fields, blank labels, printed labels) and fills, false fills,
 erasures and changes. **Not measured:** the decision needs the DEV GPU run (C control against C_SHADOW and C_SELECT); no number here.
+
+## 5. Targeted crop reread (V14 Day 3)
+
+`CROP_REREAD` (`app/modules/crop_reread.py`, called from `page_tiers.tier_fields` after the selector) reads one field's own cell once more
+with the **primary** page engine. It is a correlated read of the same model, never an independent vote.
+
+* **Trigger**, only on measurable uncertainty: another page engine gave a different non-blank value (`disagreement`), or the primary's
+  value is not on the page (`ungrounded`). The field must be placed reliably by the matched template (anchors found, alignment fitted, the
+  field assigned and not contested); otherwise it takes its normal review. A field already replaced by the fallback or the selector is
+  not reread. Any field may trigger: rate class, destination and departure airport are only the test priorities, not an allowlist.
+* **Crop**: the field's box joined with its heading when that is close above or left of it, padded so the cell ruling shows, cut from the
+  full-resolution image the template boxes are on (not the downscaled page the engines saw), and enlarged with LANCZOS to a 1000 px long
+  edge (at most 3x). There is no new PDF render at a higher DPI.
+* **Read**: one call (`max_attempts=1`), the field alone, no normalising: punctuation, leading zeros and decimals stay as read.
+* **Kept** only where the current value is not supported (rule, grounded, associated, as for the selector) and the reread's is. A blank,
+  failed or equal reread changes nothing. A kept value is always `review` (`crop_reread`) and confirms no other field.
+
+| mode | responses | read trace |
+|---|---|---|
+| `off` (default, A, B, C) | unchanged, no extra call | nothing |
+| `shadow` | identical to `off`; the extra read is made | `rereads` (trigger, value, attempts, seconds, size sent, kept) and `stages.reread` |
+| `on` (`--template-config C_REREAD`) | the kept value, for review | as shadow |
+
+`scripts/trace_report.py` counts triggers by kind, calls, failures, kept values, fixes and regressions against the labels, and the seconds
+the rereads added; the page record's `peak_rss_mib` is the memory figure. **Not measured:** needs the DEV GPU run (C control against
+C_REREAD); no number here.

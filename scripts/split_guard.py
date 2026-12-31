@@ -152,6 +152,10 @@ def check_plan(data, plan, purpose, templates=None):
         templates = read_json(data / "real_awb/split.json")["templates"]
     require(registry["train"].keys() == training_ids(templates), "Training recipe changed")
     if purpose == "test":
+        # A renamed legacy file has a fresh ID and need not be listed in the inventory: compare bytes with the pool itself.
+        pool = {digest(p.read_bytes()) for p in (data / "real_awb").glob("*/*") if p.is_file()}
+        require(not any(pool & {r["sha256"], r["source_sha256"]} for r in plan["documents"]
+                        if r["role"] in {"test", "calibration"}), "Legacy corpus is development-only")
         check_files(root, "dev", registry["dev"])
         check_files(root, "test", registry["test"])
         check_labels(root / "test", plan["test_labels_sha256"])

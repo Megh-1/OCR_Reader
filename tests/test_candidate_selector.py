@@ -143,6 +143,27 @@ def test_only_other_page_engines_are_candidates_not_the_template_read(monkeypatc
     assert recorded[0]["gross_weight"].reason == "single_candidate"
 
 
+def test_on_keeps_a_cross_check_finding_that_the_selected_value_would_clear(monkeypatch):
+    # The fallback takes the weight, so the total check fails on the primary's rate and holds the total back. The selector then
+    # replaces the rate: with it the check passes, but that must not release the total.
+    monkeypatch.setattr(config, "SECOND_READER_FALLBACK", True)
+    primary = {"chargeable_weight": "30O.0", "rate_charge": "2.60", "total_charge": "750.00", "rate_class": "Q"}
+    glm = {"chargeable_weight": "300.0", "rate_charge": "2.50", "total_charge": "750.00", "rate_class": "Q"}
+    off = _tiers(primary, {"glm": glm})["total_charge"]
+    _mode(monkeypatch, "on")
+    on = _tiers(primary, {"glm": glm})
+    assert on["rate_charge"].value == "2.50" and off.tier == "review"
+    assert on["total_charge"].tier == "review" and set(off.reasons) <= set(on["total_charge"].reasons)
+
+
+def test_the_template_text_override_keeps_the_selected_reason(monkeypatch):
+    _mode(monkeypatch, "on")
+    scan = _box_scan(layer=SimpleNamespace(source="text_layer"))
+    g = _tiers(WRONG_BUT_VALID, {"glm": SECOND}, scan=scan, template_read={"gross_weight": "270.0"})["gross_weight"]
+    assert g.value == "270.0" and g.tier == "review"
+    assert {"candidate_selected", "template_text_disagrees"} <= set(g.reasons)
+
+
 # ------------------------------------------------------------------------------------------------- scope and template match
 
 def test_a_selected_field_scope_is_all_the_selector_sees(monkeypatch, recorded):
@@ -179,6 +200,20 @@ def test_the_matched_template_box_counts_as_association(monkeypatch, recorded):
 def test_a_template_mismatch_or_contested_box_is_no_evidence(monkeypatch, recorded, scan):
     _mode(monkeypatch, "shadow")
     _tiers(WRONG_BUT_VALID, {"glm": SECOND}, words=NO_HEADING, scan=scan, template_read={"gross_weight": "250.0"})
+    assert recorded[0]["gross_weight"].reason == "none_supported"
+
+
+def test_the_template_box_never_overrules_a_value_under_another_heading(monkeypatch, recorded):
+    _mode(monkeypatch, "shadow")  # 300.0 is printed under "Chargeable Weight", whatever a misplaced box read
+    _tiers({"gross_weight": "260.0"}, {"glm": {"gross_weight": "300.0"}}, scan=_box_scan(), template_read={"gross_weight": "300.0"})
+    assert recorded[0]["gross_weight"].reason == "none_supported"
+
+
+@pytest.mark.parametrize("registered, box_association", [(frozenset({"gross_weight"}), True), (frozenset(), False)])
+def test_a_template_box_the_tiers_would_not_trust_is_no_evidence(monkeypatch, recorded, registered, box_association):
+    monkeypatch.setattr(config, "TEMPLATE_BOX_ASSOCIATION", box_association)
+    _mode(monkeypatch, "shadow")
+    _tiers(WRONG_BUT_VALID, {"glm": SECOND}, words=NO_HEADING, scan=_box_scan(registered=registered), template_read={"gross_weight": "250.0"})
     assert recorded[0]["gross_weight"].reason == "none_supported"
 
 

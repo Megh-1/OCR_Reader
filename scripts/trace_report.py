@@ -11,6 +11,9 @@ output cannot collide (the v14 observer's flaw). Then, inside this process only:
             page engine, 4 the template read)
   selector  CANDIDATE_SELECTOR (shadow or on) only: each target from after template formatting to the selector's choice, overall and
             for blank and non-blank labels; fills of a blank (false when the label is blank), erased values, and each field's reason
+  reread    CROP_REREAD (shadow or on) only: each target from before to after the reread, overall and for blank and non-blank labels;
+            fields reread by trigger, calls, failed and blank rereads, rereads equal to the label, kept (right or wrong), fixes,
+            regressions, and the seconds the rereads added
   cost      summed worker seconds per page and peak RSS per worker process
 Agreement is production values_agree, applied after every decision is already made: it scores, it never selects.
 Only fixed field names, categories and counts are returned. No value, label, file name, document id or page key leaves this module.
@@ -37,6 +40,7 @@ TRANSITIONS = ("unchanged", "right_to_wrong", "wrong_to_right", "wrong_to_other_
 STAGES = ("raw_primary", "post_label_rules", "post_fallback", "post_template", "final")
 CATEGORIES = ("scored", "other")
 SELECTOR_COUNTS = ("fills", "false_fills", "erased", "changed")
+REREAD_COUNTS = ("reread", "calls", "failed", "blank", "read_right", "kept", "kept_right", "kept_wrong", "fixes", "regressions")
 
 
 def _transition(right_a: bool, right_b: bool, a: str | None, b: str | None) -> str:
@@ -181,6 +185,34 @@ def report(traces: Iterable[dict], status: dict, kinds: Mapping[str, str], label
                 s["erased"] += int(bool((before or "").strip()) and not (after or "").strip())
                 s["changed"] += int((before or "") != (after or ""))
                 k["selector_reasons"][(record.get("selector_reasons") or {}).get(field, "not_recorded")] += 1
+            reread_values = (record or {}).get("stages", {}).get("reread")
+            if reread_values is not None:  # CROP_REREAD ran on this page
+                before = record["stages"].get("pre_reread", {}).get(field)
+                after = reread_values.get(field)
+                right_before = before is not None and values_agree(field, before, want)
+                right_after = after is not None and values_agree(field, after, want)
+                label = "blank_label" if not want.strip() else "nonblank_label"
+                for group in ("reread:all", f"reread:{label}"):
+                    k[group].update({t: 0 for t in TRANSITIONS})
+                    k[group][_transition(right_before, right_after, before, after)] += 1
+                r = k["reread"]
+                r.update({c: 0 for c in REREAD_COUNTS})
+                k["reread_seconds"]["added"] += 0.0  # reported even when nothing was reread
+                got = (record.get("rereads") or {}).get(field)
+                if got is not None:
+                    k["reread_triggers"][got["trigger"]] += 1
+                    k["reread_seconds"]["added"] += got["seconds"]
+                    read = got["value"]
+                    r["reread"] += 1
+                    r["calls"] += int(bool(got["attempts"]))
+                    r["failed"] += int(read is None)
+                    r["blank"] += int(read is not None and not read.strip())
+                    r["read_right"] += int(read is not None and values_agree(field, read, want))
+                    r["kept"] += int(got["kept"])
+                    r["kept_right"] += int(got["kept"] and right_after)
+                    r["kept_wrong"] += int(got["kept"] and not right_after)
+                    r["fixes"] += int(not right_before and right_after)
+                    r["regressions"] += int(right_before and not right_after)
             final_value = values["final"].get(field) if values["final"] is not None else None
             if final_value is not None and response_values.get(field, "") != final_value:
                 k["targets"]["trace_response_mismatch"] += 1  # the observer must see exactly what the response carries
@@ -212,7 +244,8 @@ def report(traces: Iterable[dict], status: dict, kinds: Mapping[str, str], label
         "unavailable_reader_pages": dict(unavailable_pages),
         "calls": [{"engine": e, "category": c, "outcome": o, "count": n} for (e, c, o), n in sorted(calls.items())],
         "attempts": [{"engine": e, "category": c, "attempt": a, "count": n} for (e, c, a), n in sorted(attempts.items())],
-        "targets": {kind: {name: dict(c) for name, c in groups.items()} for kind, groups in by_kind.items()},
+        "targets": {kind: {name: {key: round(n, 2) if isinstance(n, float) else n for key, n in c.items()} for name, c in groups.items()}
+                    for kind, groups in by_kind.items()},
         "unique_targets": len(seen),
         "misses": [{"kind": k, "field": f, "difference": t, "auto": a, "reader_mask": m, "count": n} for (k, f, t, a, m), n in sorted(misses.items())],
         "cost": {"worker_seconds": round(sum(seconds), 1), "pages": len(seconds),

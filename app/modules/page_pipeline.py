@@ -21,7 +21,7 @@ import httpx
 
 from app import config
 from app.models.text_layer import TextLayer
-from app.modules import locate, page_reader, read_trace
+from app.modules import crop_reread, locate, page_reader, read_trace
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import PageLayout, Word
 from app.modules.grounding import page_text
@@ -229,9 +229,12 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     layout = PageLayout(words, schema.fields, document_type_of(schema)) if words is not None else None
     if layout is not None:  # headings OCR missed are looked for again around the primary reader's values, on the same image
         layout = reread_headings(layout, {fid: f.value for fid, f in primary.fields.items()}, source)
+    # CROP_REREAD: the primary engine reads a field's own cell again, cut from the image the template boxes are on (crop_reread.py)
+    primary_spec = next(s for s in specs if s.name == primary.engine)
+    reread = crop_reread.reader(source, primary_spec, reader) if config.CROP_REREAD != "off" and matched_template is not None else None
     tiers = tier_fields(schema, {fid: (f.value, f.source_text) for fid, f in primary.fields.items()}, primary.engine, others, page, layout, boxes,
                         scan=crop.scan if crop else None, template_reader=f"template_{crop.reader}" if crop else None,
-                        page_engines=[r.engine for r in reads[1:]])
+                        page_engines=[r.engine for r in reads[1:]], reread=reread)
     read_trace.path("page_first")
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,

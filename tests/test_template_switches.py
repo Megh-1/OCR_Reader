@@ -21,8 +21,8 @@ def test_a_is_every_switch_off_whatever_the_app_default():
     assert config.TEMPLATE_ASSIGN == "grow_digital"  # the app default (configuration B)
     recorded = ts.apply("A")
     assert recorded == {"name": "A", **ts.CONFIGS["A"]}
-    assert {v for k, v in recorded.items() if k not in ("name", "TEMPLATE_ASSIGN", "CANDIDATE_SELECTOR")} == {"0"}
-    assert recorded["CANDIDATE_SELECTOR"] == "off"
+    assert {v for k, v in recorded.items() if k not in ("name", "TEMPLATE_ASSIGN", "CANDIDATE_SELECTOR", "CROP_REREAD")} == {"0"}
+    assert recorded["CANDIDATE_SELECTOR"] == recorded["CROP_REREAD"] == "off"
     assert (config.TEMPLATE_ASSIGN, config.TEMPLATE_COMBINE, config.TEMPLATE_BOX_ASSOCIATION, config.TEMPLATE_HINT_FALLBACK) == (
         "crop", False, False, False)
     assert not config.template_grows(text_layer=True)
@@ -65,11 +65,14 @@ def test_c_keeps_the_verified_goods_contract_even_if_the_environment_opts_in(mon
     assert all(getattr(config, k) is True for k in levers)
 
 
-def test_the_selector_configurations_are_c_with_only_the_selector_mode_changed():
+def test_the_v14_configurations_are_c_with_one_mode_changed():
     c = ts.CONFIGS["C"]
     assert c["CANDIDATE_SELECTOR"] == "off" and ts.CONFIGS["A"]["CANDIDATE_SELECTOR"] == ts.CONFIGS["B"]["CANDIDATE_SELECTOR"] == "off"
-    for name, mode in (("C_SHADOW", "shadow"), ("C_SELECT", "on")):
-        assert {k for k in ts.KEYS if ts.CONFIGS[name][k] != c[k]} == {"CANDIDATE_SELECTOR"}
-        assert ts.CONFIGS[name]["CANDIDATE_SELECTOR"] == mode
+    for name, key, mode in (("C_SHADOW", "CANDIDATE_SELECTOR", "shadow"), ("C_SELECT", "CANDIDATE_SELECTOR", "on"), ("C_REREAD", "CROP_REREAD", "on")):
+        assert {k for k in ts.KEYS if ts.CONFIGS[name][k] != c[k]} == {key}
+        assert ts.CONFIGS[name][key] == mode
         ts.apply(name)
-        assert config.CANDIDATE_SELECTOR == mode
+        assert getattr(config, key) == mode
+    both = ts.CONFIGS["C_V14_SHADOW"]
+    assert {k for k in ts.KEYS if both[k] != c[k]} == {"CANDIDATE_SELECTOR", "CROP_REREAD"}
+    assert both["CANDIDATE_SELECTOR"] == both["CROP_REREAD"] == "shadow"

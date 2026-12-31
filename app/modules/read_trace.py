@@ -55,6 +55,7 @@ class _Page:
     stages: dict[str, dict[str, str]] = field(default_factory=dict)
     selector: dict[str, dict[str, Any]] = field(default_factory=dict)  # CANDIDATE_SELECTOR: fields with more than one candidate, or changed
     selector_reasons: dict[str, str] = field(default_factory=dict)  # CANDIDATE_SELECTOR: every field's reason
+    rereads: dict[str, dict[str, Any]] = field(default_factory=dict)  # CROP_REREAD: each field reread
     path: str | None = None  # "page_first" or "template_path"
     final: dict[str, dict[str, str]] | None = None
     error: str | None = None
@@ -152,6 +153,15 @@ def selection(current: _Page, selections) -> None:
 
 
 @_guard
+def rereads(current: _Page, reads, keep, values) -> None:
+    """CROP_REREAD: each field reread (trigger, value, attempts, seconds, size sent, kept), and the values with every kept one (stage "reread")."""
+    current.rereads = {fid: {"trigger": r.trigger, "value": r.value, "attempts": list(r.attempts), "seconds": r.seconds,
+                             "crop_px": list(r.crop_px), "kept": fid in keep} for fid, r in reads.items()}
+    current.stages["pre_reread"] = dict(values)  # the field values the reread started from
+    current.stages["reread"] = {**values, **keep}
+
+
+@_guard
 def path(current: _Page, name: str) -> None:
     current.path = name
 
@@ -184,7 +194,7 @@ def _write(current: _Page) -> None:
             "document_attempt": current.document.attempt, "page_index": current.page_index, "pid": os.getpid(),
             "seconds": round(time.perf_counter() - current.started, 3), "peak_rss_mib": _peak_rss_mib(),
             "expected_engines": current.expected_engines, "calls": current.calls, "raw": current.raw, "stages": current.stages, "selector": current.selector,
-            "selector_reasons": current.selector_reasons,
+            "selector_reasons": current.selector_reasons, "rereads": current.rereads,
             "path": current.path, "final": current.final, "error": current.error,
         }
         tmp = out / f".{current.key}.tmp"

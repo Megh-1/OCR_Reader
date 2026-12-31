@@ -363,6 +363,9 @@ SECOND_READER_FALLBACK: bool = os.environ.get("SECOND_READER_FALLBACK", "0") == 
 # Flight, carrier and typography rules. Whole-cell output changes the meaning of two
 # fields and requires a separate opt-in and matching labels (docs/label-rules.md).
 LABEL_RULES: bool = os.environ.get("LABEL_RULES", "0") == "1"
+# READ_TRACE_DIR: benchmark only (app/modules/read_trace.py). Unset in every deployment. When set, each page a worker reads writes its reader
+# calls and stage values there; scripts/bench_vlm_input.py --trace points it at a temporary directory that is deleted after scoring.
+READ_TRACE_DIR: str = os.environ.get("READ_TRACE_DIR", "")
 EXPAND_GOODS_CELL: bool = os.environ.get("EXPAND_GOODS_CELL", "0") == "1"
 # A page of a batch uploaded with a chosen template (type_hint) that fails that template's anchors is always marked "no_match" (Results,
 # "set aside"). In page_first mode the page engines read it as any unmatched page. When they cannot (page mode off, no engine answered) it is

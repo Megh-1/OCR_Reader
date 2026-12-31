@@ -21,7 +21,7 @@ import httpx
 
 from app import config
 from app.models.text_layer import TextLayer
-from app.modules import locate, page_reader
+from app.modules import locate, page_reader, read_trace
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import PageLayout, Word
 from app.modules.grounding import page_text
@@ -224,7 +224,10 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     specs = configured_specs()
     if not specs:
         return None
-    reads = [r for r in read_pages(specs, vlm_bytes if vlm_bytes is not None else page_bytes, text_layer, reader) if r.ok]
+    read_trace.expected([s.name for s in specs])
+    all_reads = read_pages(specs, vlm_bytes if vlm_bytes is not None else page_bytes, text_layer, reader)
+    read_trace.reads(all_reads)
+    reads = [r for r in all_reads if r.ok]
     if not reads:
         log.warning("page mode: no page engine answered; the page goes down the template path")
         return None
@@ -234,6 +237,7 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     if matched_template is not None and config.READER_CROP_ENGINE == "template_path":
         crop = crop_runner()
         others[f"template_{crop.reader}"] = {fid: e.raw_text for fid, e in crop.fields.items()}
+        read_trace.template_read(f"template_{crop.reader}", others[f"template_{crop.reader}"])
     page = page_text(field_image_bytes, text_layer, ocr=text_layer is None)
     # Words and template boxes must describe the same image: the crop path's own review image when it made one.
     source = crop.review_image_bytes if crop else field_image_bytes
@@ -266,6 +270,7 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
             if field.tier == "auto":
                 field.tier = "spot_check"
                 field.reasons.append("experimental_ocr")
+    read_trace.path("page_first")
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,
         engines_used=[r.engine for r in reads], crop_fields=crop.fields if crop else None,

@@ -45,7 +45,7 @@ from app.config import (
     PAGE_ROUTING,
 )
 from app.db import SessionLocal
-from app.modules import audit, page_pipeline, page_routing
+from app.modules import audit, page_pipeline, page_routing, read_trace
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
@@ -378,11 +378,13 @@ def process_batch_document(document_id: int) -> None:
         batch = session.get(BatchRecord, record.batch_id)
         type_hint, version, owner = batch.type_hint, batch.template_version, batch.owner
         attempt = record.attempts
+        trace_document = (record.batch_id, record.position, attempt)
         session.commit()
 
     log.info("batch document %s: attempt %d", document_id, attempt)
     try:
-        _run(document_id, payload, filename, type_hint, owner, version)
+        with read_trace.document(*trace_document):
+            _run(document_id, payload, filename, type_hint, owner, version)
     except IngestionError as exc:
         # Permanent: return normally so RQ does not retry it.
         _finish(document_id, "failed", error=f"{exc.reason_code}: {exc}")
@@ -446,14 +448,18 @@ def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[st
     # original page consumes one position, including pages set aside by routing.
     for i in range(len(done), len(pages)):
         route = PageRoute.model_validate(routes[i]) if routes else None
-        if route is not None and route.state == "skipped":
-            result = PageResult(page_index=i, confirmed=False, reader="none", routing=route)
-        else:
-            start = perf_counter()
-            result = process_page(pages[i], i, type_hint, text_layers[i], owner=owner, template_version=template_version)
-            timing["extraction_s"] = round(timing.get("extraction_s", 0) + perf_counter() - start, 3)
-            if route is not None:
-                result.routing = route.model_copy(update={"state": "extracted"})
+        with read_trace.page(i):
+            if route is not None and route.state == "skipped":
+                # Routing set this page aside: the trace records it as skipped, so its targets count as missing, not absent.
+                read_trace.path("skipped")
+                result = PageResult(page_index=i, confirmed=False, reader="none", routing=route)
+            else:
+                start = perf_counter()
+                result = process_page(pages[i], i, type_hint, text_layers[i], owner=owner, template_version=template_version)
+                timing["extraction_s"] = round(timing.get("extraction_s", 0) + perf_counter() - start, 3)
+                if route is not None:
+                    result.routing = route.model_copy(update={"state": "extracted"})
+            read_trace.final(result)
         done.append(result.model_dump(mode="json"))
         _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count,
                             "pages": done, "page_routes": routes, "batch_timing": timing, "read_all_pages": read_all_pages})

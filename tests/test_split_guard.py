@@ -280,3 +280,18 @@ def test_no_test_ocr_cache(tmp_path, monkeypatch):
     (test / "demo.png").write_bytes(b"image")
     assert score_real._page_text("test", dict(doc_id="demo", file="demo.png")).ocr == "synthetic"
     assert not (test / "_pagetext").exists()
+
+
+def test_final_run_never_traces(tmp_path, monkeypatch):
+    seen = []
+    proc = type("Proc", (), {"terminate": lambda self: None})
+    monkeypatch.setenv("READ_TRACE_DIR", str(tmp_path))  # inherited from the operator's shell
+    monkeypatch.setattr(run_final_test.subprocess, "Popen", lambda *a, env, **k: seen.append(env) or proc())
+
+    def stop(*args):
+        raise RuntimeError("stop before any document is read")
+
+    monkeypatch.setattr(run_final_test, "wait_for", stop)
+    with pytest.raises(RuntimeError, match="stop before"):
+        run_final_test.run_one("synthetic", {}, 0)
+    assert seen and all(env["READ_TRACE_DIR"] == "" for env in seen)

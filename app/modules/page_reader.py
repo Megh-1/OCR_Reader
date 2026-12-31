@@ -135,6 +135,8 @@ def build_schema(only: Optional[list[str]] = None, reader: ReaderFields = AWB_RE
 class ReadField:
     value: str = ""
     source_text: str = ""
+    # The reply had this field's key (an explicit "" is present and blank). Diagnostics only (read_trace): never compared, never decides.
+    present: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -146,6 +148,7 @@ class PageRead:
     seconds: float = 0.0
     image_size: tuple[int, int] = (0, 0)  # what was sent
     attempts: int = 0
+    attempt_log: list[str] = field(default_factory=list)  # per attempt: "ok" or a read_trace.FAILURE_CLASSES entry
 
 
 def encode_image(png: bytes, max_long_edge: int = PAGE_MAX_LONG_EDGE_PX) -> tuple[str, tuple[int, int]]:
@@ -219,6 +222,7 @@ def parse_reply(text: str, ids: list[str]) -> Optional[dict[str, ReadField]]:
         out[fid] = ReadField(
             value=" ".join(value.split()) if isinstance(value, str) else ("" if value is None else str(value)),
             source_text=" ".join(source.split()) if isinstance(source, str) else "",
+            present=fid in data,
         )
     return out
 
@@ -284,6 +288,7 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
     except Exception as exc:  # an unreadable image is this page's failure, not the batch's
         log.warning("page reader %s: cannot decode the page image: %s", spec.name, exc)
         result.reason = "reader_failed"
+        result.attempt_log.append("decode_failure")
         return result
     prompt, schema = ((build_skeleton_prompt(only, reader), None) if skeleton
                       else (build_prompt(layer_text, only, sharper=sharper, part=part, reader=reader), build_schema(only, reader)))
@@ -293,14 +298,21 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
             reply = _call(spec, image_b64, prompt, schema, transport, reader.schema_name)
         except Exception as exc:  # timeout, connection error, bad status, odd body
             log.warning("page reader %s attempt %d failed: %s", spec.name, attempt, exc)
+            result.attempt_log.append(_failure_class(exc))
+            continue
+        if not reply.strip():
+            log.warning("page reader %s attempt %d: the reply was empty", spec.name, attempt)
+            result.attempt_log.append("empty_answer")
             continue
         parsed = parse_reply(reply, ids)
         if parsed is not None:
             for fid, rf in parsed.items():
                 result.fields[fid] = rf
             result.ok = True
+            result.attempt_log.append("ok")
             break
         log.warning("page reader %s attempt %d: the reply was not a JSON object", spec.name, attempt)
+        result.attempt_log.append("parse_failure")
     if not result.ok:
         result.reason = "reader_failed"
     elif normalise:
@@ -308,6 +320,17 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
             rf.value = normalise_value(fid, rf.value, reader.checks, reader.amounts)
     result.seconds = round(time.time() - t0, 2)
     return result
+
+
+def _failure_class(exc: Exception) -> str:
+    """The kind of a failed call, for read_trace. Only the exception's type is looked at, never a body."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return "bad_status"
+    if isinstance(exc, httpx.TransportError):
+        return "transport"
+    return "other_error"
 
 
 def _crop_png(png: bytes, top: float, bottom: float) -> bytes:
@@ -330,6 +353,7 @@ def _read_with_halves(png: bytes, spec: EngineSpec, *, layer_text, only, max_lon
         r = read_page(crop, spec, only=ids, max_long_edge=max(max_long_edge, 2600), transport=transport, normalise=normalise, sharper=sharper, part=name,
                       reader=reader)
         full.seconds += r.seconds
+        full.attempt_log += [f"{name}:{a}" for a in r.attempt_log]
         if r.ok:
             full.ok = True
             full.reason = None

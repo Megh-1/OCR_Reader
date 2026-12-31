@@ -78,7 +78,8 @@ def run_one(name: str, settings: dict[str, str], index: int) -> dict:
 
     port = 8101 + index
     redis_base = os.environ.get("REDIS_URL", "redis://localhost:6380/0").rsplit("/", 1)[0]
-    env = {**os.environ, **settings, "REDIS_URL": f"{redis_base}/{index + 1}", "AUTH_DISABLED": "1"}  # a private API on 127.0.0.1
+    env = {**os.environ, **settings, "REDIS_URL": f"{redis_base}/{index + 1}", "AUTH_DISABLED": "1",  # a private API on 127.0.0.1
+           "READ_TRACE_DIR": ""}  # the benchmark trace writes real values to disk: never for the test split
     procs = [subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)], cwd=ROOT, env=env)]
     procs += [subprocess.Popen([sys.executable, "-m", "app.worker"], cwd=ROOT, env=env) for _ in range(WORKERS)]
     try:

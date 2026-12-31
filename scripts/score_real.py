@@ -60,7 +60,7 @@ def _page_text(split: str, entry: dict) -> PageText:
     d = EVAL / split
     data = (d / entry["file"]).read_bytes()
     layers = extract_text_layers(data) if entry["file"].endswith(".pdf") else []
-    pt = page_text((d / f"{entry['doc_id']}.png").read_bytes(), layers[0] if layers else None)
+    pt = page_text((d / f"{entry['doc_id']}.png").read_bytes(), layers[0] if layers else None, backend="tesseract")
     cache.parent.mkdir(exist_ok=True)
     cache.write_text(json.dumps({"layer": pt.layer, "ocr": pt.ocr}), encoding="utf-8")
     return pt

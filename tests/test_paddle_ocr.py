@@ -95,3 +95,14 @@ def test_real_offline_model():
     words = paddle_ocr.read(image)
     assert [w[0] for w in words] == ["12345"]
     assert 0 < words[0][2] <= 100
+
+
+def test_the_scorer_reads_the_page_with_tesseract_whatever_the_backend(tmp_path, monkeypatch):
+    from scripts import score_real
+
+    (tmp_path / "dev").mkdir()
+    (tmp_path / "dev" / "d1.png").write_bytes(page())
+    monkeypatch.setattr(score_real, "EVAL", tmp_path)
+    monkeypatch.setattr(paddle_ocr, "read", Mock(return_value=(("paddle", (0, 0, 1, 1), 90),)))
+    monkeypatch.setattr(grounding.pytesseract, "image_to_string", Mock(return_value="Tesseract"))
+    assert score_real._page_text("dev", {"doc_id": "d1", "file": "d1.png"}).ocr == "tesseract"

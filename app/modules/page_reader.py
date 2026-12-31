@@ -281,7 +281,7 @@ def read_page(png: bytes, spec: EngineSpec, *, layer_text: Optional[str] = None,
         return PageRead(engine=spec.name, fields={}, ok=False, reason="invalid_field_selection")
     if halves and part is None and reader.bottom:
         return _read_with_halves(png, spec, layer_text=layer_text, only=only, max_long_edge=max_long_edge, transport=transport, normalise=normalise,
-                                 sharper=sharper, reader=reader)
+                                 sharper=sharper, reader=reader, max_attempts=max_attempts)
     result = PageRead(engine=spec.name, fields={fid: ReadField() for fid in reader.ids})
     t0 = time.time()
     try:
@@ -341,18 +341,19 @@ def _crop_png(png: bytes, top: float, bottom: float) -> bytes:
     return out.getvalue()
 
 
-def _read_with_halves(png: bytes, spec: EngineSpec, *, layer_text, only, max_long_edge, transport, normalise, sharper, reader: ReaderFields) -> PageRead:
+def _read_with_halves(png: bytes, spec: EngineSpec, *, layer_text, only, max_long_edge, transport, normalise, sharper, reader: ReaderFields,
+                      max_attempts: int) -> PageRead:
     """Variant C (small text): the whole page, then the upper and lower part each at the page's own resolution (10% overlap), merged by field:
     a field of the upper (lower) part takes the part's value when it has one, else the whole-page value."""
     full = read_page(png, spec, layer_text=layer_text, only=only, max_long_edge=max_long_edge, transport=transport, normalise=normalise, sharper=sharper,
-                     reader=reader)
+                     reader=reader, max_attempts=max_attempts)
     parts = (("upper", _crop_png(png, 0.0, 0.55), [f for f in reader.top if not only or f in only]),
              ("lower", _crop_png(png, 0.45, 1.0), [f for f in reader.bottom if not only or f in only]))
     for name, crop, ids in parts:
         if not ids:
             continue
         r = read_page(crop, spec, only=ids, max_long_edge=max(max_long_edge, 2600), transport=transport, normalise=normalise, sharper=sharper, part=name,
-                      reader=reader)
+                      reader=reader, max_attempts=max_attempts)
         full.seconds += r.seconds
         full.attempt_log += [f"{name}:{a}" for a in r.attempt_log]
         if r.ok:

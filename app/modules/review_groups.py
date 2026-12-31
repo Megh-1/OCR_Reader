@@ -34,7 +34,7 @@ from app.models.extraction_result import ExtractionResultRecord
 from app.models.review_queue import ReviewQueueRecord
 from app.modules import trust
 from app.modules.evidence import evidence_for
-from app.modules.review_queue import VALUE_ENTRY_TYPES, ReviewEntryNotFoundError, apply_confirmed_value, batch_scope, reader_by_result
+from app.modules.review_queue import VALUE_ENTRY_TYPES, ReviewEntryNotFoundError, apply_confirmed_value, batch_scope, lock_results, reader_by_result
 from app.modules.template_store import get_template_version
 from app.schemas.review_queue import FieldReviewPayload, SpotCheckPayload
 from app.utils.stats import clean_checks_needed, clopper_pearson_upper
@@ -76,6 +76,19 @@ def evidence_refusals(session, rows) -> dict[int, str]:
     return {i: f"evidence_{found[pair]['status']}" for i, pair in pairs.items() if not found[pair]["reliable"]}
 
 
+def _lock_entries(session, ids: list[int], refusal) -> dict[int, ReviewQueueRecord]:
+    """The rows again, locked and re-read, and refused again: someone may have saved one since it was checked. Only after
+    evidence_refusals, which may commit (it caches a page's words) and so would drop the locks."""
+    stmt = (select(ReviewQueueRecord).where(ReviewQueueRecord.id.in_(ids)).order_by(ReviewQueueRecord.id)
+            .with_for_update().execution_options(populate_existing=True))
+    rows = {r.id: r for r in session.execute(stmt).scalars()}
+    refused = {i: reason for i in ids if (reason := refusal(rows.get(i))) is not None}
+    if refused:
+        raise BulkRefusedError(refused)
+    lock_results(session, {r.payload["extraction_result_id"] for r in rows.values()})
+    return rows
+
+
 class BulkRefusedError(Exception):
     def __init__(self, refused: dict[int, str]):
         super().__init__(f"{len(refused)} entries cannot be bulk-accepted")
@@ -98,6 +111,7 @@ def bulk_accept(
         refused |= evidence_refusals(session, [rows[i] for i in ids if i not in refused])
         if refused:
             raise BulkRefusedError(refused)  # all or nothing: no partial bulk accept
+        rows = _lock_entries(session, ids, bulk_refusal)
 
         held = set(rng.sample(ids, max(1, math.ceil(audit_fraction * len(ids))))) if len(ids) >= 2 else set()
         for i in ids:
@@ -172,6 +186,7 @@ def bulk_correct(
         field = next((f for f in template.fields if f.id == field_id), None) if template is not None else None
         if field is not None and field.validation_regex and not re.fullmatch(field.validation_regex, value):
             raise BulkRefusedError({i: "format_invalid" for i in ids})
+        rows = _lock_entries(session, ids, correct_refusal)
 
         held = set(rng.sample(ids, max(1, math.ceil(audit_fraction * len(ids))))) if len(ids) >= 2 else set()
         for i in ids:
@@ -242,7 +257,10 @@ def post_accept_agreed(body: AcceptAgreedRequest, principal: Principal = Depends
             raise HTTPException(status_code=404, detail=str(exc))
     if not ids:
         return {"accepted": [], "held_for_audit": []}
-    return bulk_accept(ids, body.audit_fraction, actor=principal.owner)
+    try:
+        return bulk_accept(ids, body.audit_fraction, actor=principal.owner)
+    except BulkRefusedError as exc:  # the server chose these, so a refusal means they changed in between
+        raise HTTPException(status_code=409, detail={"message": f"The queue changed, nothing was accepted: {exc}", "refused": {str(k): v for k, v in exc.refused.items()}})
 
 
 # ---------------------------------------------------------------------------------------------------------

@@ -139,6 +139,22 @@ def test_concurrent_saves_of_two_fields_of_one_result_keep_both(monkeypatch):
     assert (_value(rid, "shipper_name"), _value(rid, "consignee_name")) == ("ACME TEST LTD", "BETA TEST LTD")
 
 
+@pytest.mark.parametrize("bulk", [
+    lambda ids: review_groups.bulk_accept(ids, actor="two"),
+    lambda ids: review_groups.bulk_correct(ids, "BULK NAME", actor="two"),
+], ids=["accept", "correct"])
+def test_a_bulk_save_does_not_overwrite_a_save_in_flight(monkeypatch, bulk):
+    template = f"save_{uuid.uuid4().hex}"
+    rids = [_result(template, {"shipper_name": "ACME SYNTHETIC"}) for _ in range(2)]
+    ids = [_spot(rid, "shipper_name", "ACME SYNTHETIC") for rid in rids]
+    for rid in rids:  # the page words are cached first, so the bulk path has nothing of its own to commit half way
+        with SessionLocal() as session:
+            evidence_for(session, [(rid, "shipper_name")])
+    first, second = _race(monkeypatch, _save(ids[0], "ACME TEST LTD"), lambda: bulk(ids))
+    assert first is None and isinstance(second, BulkRefusedError) and second.refused == {ids[0]: "not_pending"}
+    assert _value(rids[0], "shipper_name") == "ACME TEST LTD" and _row(ids[0])[1]["via"] == "single"
+
+
 @pytest.mark.parametrize("field_id", ["shipper_name", "consignee_name"])
 def test_a_results_screen_correction_waits_for_a_save_in_flight(monkeypatch, field_id):
     rid, shipper, _ = _two_fields()
@@ -154,3 +170,15 @@ def test_a_review_save_waits_for_a_results_screen_correction_in_flight(monkeypat
     first, second = _race(monkeypatch, _on_results_screen(rid, "shipper_name", "LATER NAME"), _save(shipper, "ACME TEST LTD"))
     assert first is None and isinstance(second, review_queue.ReviewConflictError)
     assert _value(rid, "shipper_name") == "LATER NAME"
+
+
+def test_accept_agreed_answers_409_when_the_set_changes_under_it(client, monkeypatch):
+    rid, qid = _entry()
+    def stale_choice(session, batch_id=None):  # picked while pending, saved by someone else before the bulk accept
+        row = session.get(ReviewQueueRecord, qid)
+        review_queue.resolve_field_review(qid, "ACME TEST LTD")
+        return [row]
+
+    monkeypatch.setattr(review_groups, "agreed_rows", stale_choice)
+    assert client.post("/review/accept-agreed", json={}).status_code == 409
+    assert _value(rid, "shipper_name") == "ACME TEST LTD"

@@ -1,0 +1,9 @@
+# Page routing for AWB batches
+
+The worker reads every page by default. On an isolated pilot environment set PAGE_ROUTING=shadow to record classifications and attachment candidates while keeping all reads. Use PAGE_ROUTING=skip_attachments for a controlled comparison after shadow review. The synchronous upload keeps full reading. Drain active jobs before changing deployment settings. Completed pages keep their numbers and a retried job reuses its saved page plan.
+
+Open Page routing on a batch document to see the source page, reason and outcome. Possible continuations, copies and uncertain pages still get a full read. Each page result has its own link. The application keeps continuation and AWB results separate. To recover a page that was set aside, upload the original packet with the same template and select Read every page. Source retention follows the existing batch rules.
+
+An attachment needs its own clear header and corroborating text, no competing AWB or continuation evidence, and a recognised AWB elsewhere in the packet. Blank pages must contain only near-white pixels. A PDF text layer cannot establish an attachment by itself. Classification uses Tesseract and does not change template matching, field decisions or the review rules for extracted pages.
+
+In the DEV benchmark compare the same C settings, engine versions and two-worker concurrency. Score the 33 checked fields per document, require an outcome for every original page number, and compare skipped pages to the all-pages run. The labelled first page and pages with a verified template or grounded, agreed AWB number are protected by benchmark checks. Treat the benchmark as regression evidence. Release of skipping also needs independently verified page-role labels for all packet pages, including continuations and additional AWBs.

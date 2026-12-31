@@ -123,9 +123,10 @@ export function resolveNewTemplateNeeded(queueId, createdTemplateId) {
 
 // --- batch ---------------------------------------------------------------------------
 /** Multipart, not JSON - no Content-Type header on purpose, so the browser sets the boundary. */
-export function submitBatch(files, typeHint) {
+export function submitBatch(files, typeHint, readAllPages = false) {
   const formData = new FormData();
   for (const file of files) formData.append('files', file);
+  if (readAllPages) formData.append('read_all_pages', 'true');
   if (typeHint) formData.append('type_hint', typeHint);
   return requestJson('/documents/batch', { method: 'POST', body: formData });
 }

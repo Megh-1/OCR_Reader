@@ -55,20 +55,21 @@ def load_split(split: str) -> tuple[list[dict], dict[str, dict[str, str]], bool]
 def _page_text(split: str, entry: dict) -> PageText:
     """Text-layer words + whole-page Tesseract words of page 1, cached so a re-score costs nothing."""
     cache = EVAL / split / "_pagetext" / f"{entry['doc_id']}.json"
-    if cache.exists():
+    if split != "test" and cache.exists():
         c = json.loads(cache.read_text(encoding="utf-8"))
         return PageText(layer=c["layer"], ocr=c["ocr"])
     d = EVAL / split
     data = (d / entry["file"]).read_bytes()
     layers = extract_text_layers(data) if entry["file"].endswith(".pdf") else []
     pt = page_text((d / f"{entry['doc_id']}.png").read_bytes(), layers[0] if layers else None)
-    cache.parent.mkdir(exist_ok=True)
-    cache.write_text(json.dumps({"layer": pt.layer, "ocr": pt.ocr}), encoding="utf-8")
+    if split != "test":
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text(json.dumps({"layer": pt.layer, "ocr": pt.ocr}), encoding="utf-8")
     return pt
 
 
 def score(results: dict, split: str, *, _final_test: bool = False) -> dict:
-    if split == "test" and not _final_test:
+    if split != "dev" and not (split == "test" and _final_test):
         raise SystemExit("data/eval_real/test is spent only by scripts/run_final_test.py")
     manifest, labels, verified = load_split(split)
     docs = results.get("docs", {})

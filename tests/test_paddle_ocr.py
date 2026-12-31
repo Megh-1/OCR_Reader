@@ -106,3 +106,14 @@ def test_the_scorer_reads_the_page_with_tesseract_whatever_the_backend(tmp_path,
     monkeypatch.setattr(paddle_ocr, "read", Mock(return_value=(("paddle", (0, 0, 1, 1), 90),)))
     monkeypatch.setattr(grounding.pytesseract, "image_to_string", Mock(return_value="Tesseract"))
     assert score_real._page_text("dev", {"doc_id": "d1", "file": "d1.png"}).ocr == "tesseract"
+
+
+def test_the_scorer_ignores_a_page_cache_that_does_not_name_its_backend(tmp_path, monkeypatch):
+    from scripts import score_real
+
+    (tmp_path / "dev" / "_pagetext").mkdir(parents=True)
+    (tmp_path / "dev" / "_pagetext" / "d1.json").write_text('{"layer": "", "ocr": "paddle"}', encoding="utf-8")
+    (tmp_path / "dev" / "d1.png").write_bytes(page())
+    monkeypatch.setattr(score_real, "EVAL", tmp_path)
+    monkeypatch.setattr(grounding.pytesseract, "image_to_string", Mock(return_value="Tesseract"))
+    assert score_real._page_text("dev", {"doc_id": "d1", "file": "d1.png"}).ocr == "tesseract"

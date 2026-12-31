@@ -73,3 +73,6 @@ def test_the_v14_configurations_are_c_with_one_mode_changed():
         assert ts.CONFIGS[name][key] == mode
         ts.apply(name)
         assert getattr(config, key) == mode
+    both = ts.CONFIGS["C_V14_SHADOW"]
+    assert {k for k in ts.KEYS if both[k] != c[k]} == {"CANDIDATE_SELECTOR", "CROP_REREAD"}
+    assert both["CANDIDATE_SELECTOR"] == both["CROP_REREAD"] == "shadow"

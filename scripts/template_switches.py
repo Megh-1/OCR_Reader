@@ -12,6 +12,7 @@ are started with.
     C_SHADOW  C with CANDIDATE_SELECTOR=shadow: the same responses as C, the selector's choice only in the read trace
     C_SELECT  C with CANDIDATE_SELECTOR=on: the selector's choice is kept, always for review (off in A, B and C)
     C_REREAD  C with CROP_REREAD=on (selector off): one reread of an uncertain, reliably placed field's cell, kept for review only
+    C_V14_SHADOW  C with both in shadow: C's responses, and in the read trace what the selector and the reread would have done (one pass)
     env  every switch taken from the environment, each of which must be set: for any other combination
 
 Scripts with the option: eval_configs.py (the dev replay), loop_taxonomy.py, evaluate_forms.py, evaluate_layer_registration.py,
@@ -39,6 +40,7 @@ CONFIGS["C"] = {**CONFIGS["B"], **{k: "1" for k in _LEVERS_OFF}}
 CONFIGS["C_SHADOW"] = {**CONFIGS["C"], "CANDIDATE_SELECTOR": "shadow"}
 CONFIGS["C_SELECT"] = {**CONFIGS["C"], "CANDIDATE_SELECTOR": "on"}
 CONFIGS["C_REREAD"] = {**CONFIGS["C"], "CROP_REREAD": "on"}
+CONFIGS["C_V14_SHADOW"] = {**CONFIGS["C"], "CANDIDATE_SELECTOR": "shadow", "CROP_REREAD": "shadow"}
 KEYS = tuple(CONFIGS["A"])
 CHOICES = (*CONFIGS, "env")
 

@@ -370,6 +370,8 @@ EXPAND_GOODS_CELL: bool = os.environ.get("EXPAND_GOODS_CELL", "0") == "1"
 # and read by whatever matches. It stays marked "no_match" either way. A hint that names no template at all is always refused as
 # "unknown_type_hint": the fallback applies only to a template that exists.
 TEMPLATE_HINT_FALLBACK: bool = os.environ.get("TEMPLATE_HINT_FALLBACK", "1") == "1"
+# Opt in to page AI on matching partial templates. A mismatch always respects the requested fields.
+SELECTIVE_PAGE_READER: bool = os.environ.get("SELECTIVE_PAGE_READER", "0") == "1"
 
 # Embedded text is the document's own characters, so there is no recognition
 # uncertainty to report and Module 7's confidence gate is satisfied by

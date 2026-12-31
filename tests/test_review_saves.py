@@ -7,7 +7,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.models.audit import AuditEventRecord
 from app.models.engine_selection import LabelledExampleRecord
 from app.models.extraction_result import ExtractionResultRecord
@@ -83,6 +83,9 @@ def _race(monkeypatch, first, second):
             assert release.wait(10)
 
     monkeypatch.setattr(audit, "record", record)
+    # open the connections up front: a new one can take seconds (localhost tries IPv6 first), and second would then start too late to race
+    for connection in [engine.connect() for _ in range(3)]:
+        connection.close()
     raised = {"first": None, "second": None}
 
     def run(name, fn):
@@ -181,7 +184,7 @@ def test_a_results_screen_correction_is_audited_with_the_schema_version(client):
 
 
 def test_clearing_the_queue_keeps_an_entry_saved_in_the_meantime(monkeypatch):
-    rid, qid = _entry()
+    _, qid = _entry()
     cleared = lambda: housekeeping.clear_pending_review(field_id="shipper_name")
     assert _race(monkeypatch, _save(qid, "ACME TEST LTD"), cleared) == (None, None)
     assert _row(qid)[0] == "resolved"

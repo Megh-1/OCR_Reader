@@ -56,12 +56,19 @@ def clear_pending_review(batch_id: Optional[str] = None, field_id: Optional[str]
         if field_id is not None:
             rows = [r for r in rows if r.payload.get("field_id") == field_id]
         counts: dict[str, int] = {}
-        for r in rows:
-            counts[r.entry_type] = counts.get(r.entry_type, 0) + 1
+        deleted = []
         if rows:
-            session.execute(delete(ReviewQueueRecord).where(ReviewQueueRecord.id.in_([r.id for r in rows])))
+            # status is checked again by the delete itself: an entry saved since the select above is evidence now and stays
+            deleted = session.execute(
+                delete(ReviewQueueRecord).where(ReviewQueueRecord.id.in_([r.id for r in rows]), ReviewQueueRecord.status == "pending")
+                .returning(ReviewQueueRecord.id, ReviewQueueRecord.entry_type),
+                execution_options={"synchronize_session": False},
+            ).all()
+        for r in deleted:
+            counts[r.entry_type] = counts.get(r.entry_type, 0) + 1
+        if deleted:
             audit.record(session, "deletion.review_entries", actor, batch_id=batch_id, field_id=field_id, by_type=counts,
-                         queue_ids=sorted(r.id for r in rows))
+                         queue_ids=sorted(r.id for r in deleted))
         session.commit()
     return {"deleted": sum(counts.values()), "by_type": counts}
 

@@ -127,6 +127,7 @@ export default function ReviewQueue({ param, onQueueChange }) {
     } catch (err) {
       setNotice(errorLines(err).join('; '));
       setConfirm(null);
+      await load();
     } finally {
       setWorking(false);
     }
@@ -178,6 +179,13 @@ export default function ReviewQueue({ param, onQueueChange }) {
     },
     [visible, selectedIndex],
   );
+
+  // 409: someone else settled it after this list was loaded. Reload, so the stale card goes, and keep the reason on screen.
+  async function handleStale(message) {
+    setNotice(message);
+    await load();
+    onQueueChange?.();
+  }
 
   function handleResolved(entry, kind) {
     const idx = visible.findIndex((e) => e.id === entry.id);
@@ -329,7 +337,7 @@ export default function ReviewQueue({ param, onQueueChange }) {
         <div className="scroll-thin min-h-0 overflow-y-auto">
           {selected ? (
             selected.entry_type === 'new_template_needed' ? (
-              <TemplateNeededDetail key={selected.id} entry={selected} onResolved={() => handleResolved(selected, 'corrected')} />
+              <TemplateNeededDetail key={selected.id} entry={selected} onResolved={() => handleResolved(selected, 'corrected')} onStale={handleStale} />
             ) : (
               <FieldDetail
                 key={selected.id}
@@ -338,6 +346,7 @@ export default function ReviewQueue({ param, onQueueChange }) {
                 position={`${selectedIndex + 1} of ${visible.length}`}
                 onMove={move}
                 onResolved={(kind) => handleResolved(selected, kind)}
+                onStale={handleStale}
               />
             )
           ) : (
@@ -446,7 +455,7 @@ function checkRegex(regex, value) {
 const CHECK_ICON = { pass: ShieldCheck, fail: ShieldAlert, none: ShieldOff, unknown: ShieldOff };
 const CHECK_WORD = { pass: 'Passed', fail: 'Failed', none: 'Not set', unknown: 'Not set' };
 
-function FieldDetail({ entry, context, position, onMove, onResolved }) {
+function FieldDetail({ entry, context, position, onMove, onResolved, onStale }) {
   const p = entry.payload;
   const tier = tierOf(entry);
   const [mode, setMode] = useState('view'); // view | correct
@@ -467,11 +476,12 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
         await resolveFieldReview(entry.id, confirmed);
         onResolved(kind);
       } catch (err) {
+        if (err.status === 409) return onStale(errorLines(err).join('; '));
         setError(errorLines(err).join('; '));
         setBusy(false);
       }
     },
-    [entry.id, onResolved],
+    [entry.id, onResolved, onStale],
   );
 
   useEffect(() => {
@@ -664,7 +674,7 @@ function FieldDetail({ entry, context, position, onMove, onResolved }) {
   );
 }
 
-function TemplateNeededDetail({ entry, onResolved }) {
+function TemplateNeededDetail({ entry, onResolved, onStale }) {
   const p = entry.payload;
   const [id, setId] = useState('');
   const [error, setError] = useState(null);
@@ -674,6 +684,7 @@ function TemplateNeededDetail({ entry, onResolved }) {
       await resolveNewTemplateNeeded(entry.id, id.trim());
       onResolved();
     } catch (err) {
+      if (err.status === 409) return onStale(errorLines(err).join('; '));
       setError(errorLines(err).join('; '));
     }
   }

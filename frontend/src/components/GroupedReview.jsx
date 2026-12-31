@@ -162,7 +162,8 @@ function ValueGroup({ group: g, templates, onChanged }) {
     try {
       await onChanged(await action());
     } catch (err) {
-      setError(errorLines(err).join('; '));
+      if (err.status === 409) await onChanged(errorLines(err).join('; '));
+      else setError(errorLines(err).join('; '));
     } finally {
       setBusy(false);
     }
@@ -277,7 +278,8 @@ function DocumentGroup({ group: g, templates, onChanged }) {
       await resolveFieldReview(entry.id, values[entry.id]);
       await onChanged();
     } catch (err) {
-      setError(errorLines(err).join('; '));
+      if (err.status === 409) await onChanged(errorLines(err).join('; '));
+      else setError(errorLines(err).join('; '));
       setBusyId(null);
     }
   }

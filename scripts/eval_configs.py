@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app import config  # noqa: E402
 from app.modules import page_pipeline, page_prep  # noqa: E402
 from app.modules.field_grounding import PageLayout  # noqa: E402
 from app.modules.ingestion import extract_text_layers  # noqa: E402
@@ -114,6 +115,10 @@ def build(primary: dict, seconds: dict[str, dict], name: str, split: str = "dev"
 
 
 def main() -> int:
+    # Page words (_pagewords cache) and the template read follow OCR_BACKEND, and this replay never applies the app's experimental_ocr
+    # cap, so under PaddleOCR it would overstate auto. Measure Paddle through the app (scripts/compare_ocr_backends.py) instead.
+    if config.OCR_BACKEND != "tesseract":
+        sys.exit(f"eval_configs.py measures the Tesseract backend only; OCR_BACKEND is {config.OCR_BACKEND!r}")
     ap = argparse.ArgumentParser()
     ap.add_argument("--primary", type=Path, required=True)
     ap.add_argument("--second", type=Path, required=True)

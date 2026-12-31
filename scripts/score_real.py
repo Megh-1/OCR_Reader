@@ -54,14 +54,15 @@ def load_split(split: str) -> tuple[list[dict], dict[str, dict[str, str]], bool]
 
 def _page_text(split: str, entry: dict) -> PageText:
     """Text-layer words + whole-page Tesseract words of page 1, cached so a re-score costs nothing."""
-    cache = EVAL / split / "_pagetext" / f"{entry['doc_id']}.json"
+    # The backend is part of the name: an unsuffixed cache may have been written under OCR_BACKEND=paddleocr, so it is never reused.
+    cache = EVAL / split / "_pagetext" / f"{entry['doc_id']}.tesseract.json"
     if split != "test" and cache.exists():
         c = json.loads(cache.read_text(encoding="utf-8"))
         return PageText(layer=c["layer"], ocr=c["ocr"])
     d = EVAL / split
     data = (d / entry["file"]).read_bytes()
     layers = extract_text_layers(data) if entry["file"].endswith(".pdf") else []
-    pt = page_text((d / f"{entry['doc_id']}.png").read_bytes(), layers[0] if layers else None, backend="tesseract")
+    pt = page_text((d / f"{entry['doc_id']}.png").read_bytes(), layers[0] if layers else None, True, "tesseract")
     if split != "test":
         cache.parent.mkdir(exist_ok=True)
         cache.write_text(json.dumps({"layer": pt.layer, "ocr": pt.ocr}), encoding="utf-8")

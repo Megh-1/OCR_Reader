@@ -172,6 +172,13 @@ def test_a_review_save_waits_for_a_results_screen_correction_in_flight(monkeypat
     assert _value(rid, "shipper_name") == "LATER NAME"
 
 
+def test_clearing_the_queue_keeps_an_entry_saved_in_the_meantime(monkeypatch):
+    rid, qid = _entry()
+    cleared = lambda: housekeeping.clear_pending_review(field_id="shipper_name")
+    assert _race(monkeypatch, _save(qid, "ACME TEST LTD"), cleared) == (None, None)
+    assert _row(qid)[0] == "resolved"
+
+
 def test_accept_agreed_answers_409_when_the_set_changes_under_it(client, monkeypatch):
     rid, qid = _entry()
     def stale_choice(session, batch_id=None):  # picked while pending, saved by someone else before the bulk accept

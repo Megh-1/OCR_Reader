@@ -221,6 +221,37 @@ def test_freeze_checks_supplied_inventory_and_never_overwrites(tmp_path, plan, m
     assert guard.main(tmp_path, create=True) == 2
 
 
+def test_renamed_legacy_source_is_not_fresh_acceptance(tmp_path, plan):
+    old = tmp_path / "real_awb/Easy/old.pdf"
+    old.parent.mkdir()
+    old.write_bytes(b"t")  # the test document's bytes, under another name in the legacy pool
+    with pytest.raises(guard.Blocked, match="Legacy"):
+        guard.preflight(tmp_path, "test")
+    old.write_bytes(b"91")  # an approved training source stays allowed
+    assert guard.preflight(tmp_path, "test")
+
+
+@pytest.mark.parametrize("place", ["old.pdf", "Easy/batch/old.pdf"])
+def test_legacy_pool_is_searched_at_every_depth(tmp_path, plan, place):
+    old = tmp_path / "real_awb" / place
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_bytes(b"t")
+    with pytest.raises(guard.Blocked, match="Legacy"):
+        guard.preflight(tmp_path, "test")
+
+
+def test_legacy_pool_follows_linked_folders(tmp_path, plan):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "old.pdf").write_bytes(b"t")
+    try:
+        (tmp_path / "real_awb/Easy").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks not permitted here")
+    with pytest.raises(guard.Blocked, match="Legacy"):
+        guard.preflight(tmp_path, "test")
+
+
 def test_renamed_duplicate_inside_evaluation_rejected(plan):
     copy = entry("dev", "duplicate")
     copy["sha256"] = plan["documents"][0]["sha256"]

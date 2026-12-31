@@ -23,7 +23,7 @@ from dataclasses import dataclass, field as dc_field
 from typing import Mapping, Optional, Sequence
 
 from app import config
-from app.modules import eligibility, label_rules, read_trace, validators
+from app.modules import candidate_selector, eligibility, label_rules, read_trace, validators
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import Association, PageLayout
 from app.modules.grounding import PageText
@@ -82,6 +82,37 @@ def _take_second_reader(template, values: dict[str, str], others: Mapping[str, M
     return taken
 
 
+def _equal(f, a: str, b: str) -> bool:
+    """The same value as tier_fields compares two readers: the scorer's comparison, or the same after normalising for this kind of value."""
+    compare_as = getattr(f, "compare_as", "text")
+    return values_agree(f.id, a, b, compare_as) or validators.same_after_normalising(validators.comparison_kind(getattr(f, "validator", None), compare_as), a, b)
+
+
+def _select(template, values, primary_engine, others, page_engines, page: PageText, layout, boxes, scan, template_reader):
+    """CANDIDATE_SELECTOR: the selector's choice per field, on evidence about that field alone (candidate_selector.py)."""
+    by_id = {f.id: f for f in template.fields}
+    box_reads = others.get(template_reader or "", {}) if scan is not None and scan.anchors_passed and scan.aligned else {}
+
+    def grounded(fid: str, v: str) -> bool:
+        return all(page.grounded(i) for i in label_rules.items(template, fid, v))
+
+    def associated(fid: str, v: str) -> bool:
+        found = [] if layout is None else [layout.associate(fid, i, (boxes or {}).get(fid)) for i in label_rules.items(template, fid, v)]
+        failed = next((a for a in found if not a.confirmed), None)
+        if found and failed is None:
+            return True
+        # The template box stands in only where it may for a tier: never against another heading or an ambiguous place
+        if not config.TEMPLATE_BOX_ASSOCIATION or (failed is not None and failed.reason not in TEMPLATE_BOX_MAY_REPLACE):
+            return False
+        return (fid in box_reads and fid in scan.assignments and fid not in scan.registered and not scan.contested(fid)
+                and _equal(by_id[fid], box_reads.get(fid) or "", v))
+
+    return candidate_selector.select(
+        [f.id for f in template.fields], primary_engine, values, {n: others[n] for n in page_engines},
+        rule_fails=lambda vals: _fails_own_rule(_validate(template, vals)), grounded=grounded, associated=associated,
+        equal=lambda fid, a, b: _equal(by_id[fid], a, b))
+
+
 def tier_fields(
     template, primary: Mapping[str, tuple[str, str]], primary_engine: str, others: Mapping[str, Mapping[str, str]], page: PageText,
     layout: Optional[PageLayout] = None, boxes: Optional[Mapping[str, list]] = None, scan=None, template_reader: Optional[str] = None,
@@ -99,6 +130,7 @@ def tier_fields(
         values, completed = label_rules.complete(template, values, printed)
         others = {name: label_rules.apply(template, vals) for name, vals in others.items()}
     read_trace.stage("post_label_rules", values)
+    selector_on = config.CANDIDATE_SELECTOR == "on"
     before = _validate(template, values) if config.SECOND_READER_FALLBACK else None
     taken = _take_second_reader(template, values, others, [n for n in page_engines if n in others]) if config.SECOND_READER_FALLBACK else {}
     read_trace.stage("post_fallback", values)
@@ -110,11 +142,23 @@ def tier_fields(
             if box_text[f.id] and box_text[f.id] != values[f.id] and f.id not in box_fails and validators.same_after_normalising(kind, box_text[f.id], values[f.id]):
                 values[f.id] = box_text[f.id]
     read_trace.stage("post_template", values)
+    selected: dict[str, str] = {}  # CANDIDATE_SELECTOR=on: {field id: engine} for the values the selector replaced
+    fallback, unselected = taken, None  # `unselected`: the findings on the values as they stood before the selector replaced any
+    if config.CANDIDATE_SELECTOR != "off":
+        selections = _select(template, values, primary_engine, others, [n for n in page_engines if n in others], page, layout, boxes, scan, template_reader)
+        read_trace.selection(selections)
+        if selector_on:
+            unselected = _validate(template, values)
+            for fid, s in selections.items():
+                if s.changed:
+                    values[fid], selected[fid] = s.value, s.engine
+            taken = {**taken, **selected}  # handled as a fallback: the readers disagree, so it is review and confirms no other field
     contract_review = label_rules.review_reasons(template, values, page.layer or page.ocr)
     summary = _validate(template, values)
     rule_findings = {fid: list(r.reasons) for fid, r in summary.flagged.items()}
-    if taken:  # a value taken from the second reader clears no finding on another field, and its passing a check confirms no other field
-        for fid, r in before.flagged.items():
+    # A value taken from the second reader clears no finding on another field, and its passing a check confirms no other field
+    for prior, replaced in ((before, fallback), (unselected, selected)):
+        for fid, r in prior.flagged.items() if replaced else ():
             if fid not in taken:
                 rule_findings[fid] = list(dict.fromkeys([*rule_findings.get(fid, []), *r.reasons]))
     check_confirmed = eligibility.confirmed_by_checks([o for o in summary.checks if not set(o.fields) & set(taken)], rule_findings)
@@ -192,7 +236,7 @@ def tier_fields(
         engines = [primary_engine, *same]
         if f.id in taken:  # the primary engine read something else, so the readers disagree whoever else gave this value
             agreed, tier, engines = False, "review", [taken[f.id], *(n for n in same if n != taken[f.id])]
-            reasons = [*dict.fromkeys([*rules, "second_reader_used"])]
+            reasons = [*dict.fromkeys([*rules, "candidate_selected" if f.id in selected else "second_reader_used"])]
         if f.id in completed and tier == "auto":  # put together from another field's text: no reader gave this value for this field
             tier, reasons = "spot_check", ["completed_by_label_rule"]
         if f.id in contract_review and tier == "auto":
@@ -201,7 +245,7 @@ def tier_fields(
         if text_wins is not None:
             value, tier = text_wins, "review"
             grounded = page.grounded(value)
-            reasons = [*dict.fromkeys([*rules, "template_text_disagrees"])]
+            reasons = [*dict.fromkeys([*rules, *(["candidate_selected"] if f.id in selected else []), "template_text_disagrees"])]
         template_box = None
         if region is not None:
             template_box = {"drawn_box": list(region.drawn_box), "grown_box": list(region.grown_box) if region.grown_box else None,

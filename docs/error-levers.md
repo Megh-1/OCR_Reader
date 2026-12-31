@@ -93,3 +93,24 @@ was approved: three codes, where the outdated label holds only the first.
 **Cost:** six fields go from auto to a person, all among those 13 rows (3 `nature_of_goods` on digital pages, 3 `hs_code`), because the saved
 engine reads were made with the old question: they hold only the description and, mostly, one code. The new question (`DocumentType.output_rules`) has **not been measured**: that needs a GPU run. On scans the whole
 goods text depends on it.
+
+## 4. Candidate selector (V14 Day 2)
+
+`CANDIDATE_SELECTOR` (`app/modules/candidate_selector.py`, used in `page_tiers.tier_fields` after the template step) generalises
+`SECOND_READER_FALLBACK`. For each field the values of the primary and the other **page** engines are grouped (equal after the field's own
+normalising); a blank or missing value is no vote and never a candidate. A candidate is **supported** when it passes the field's rule, is
+grounded on the page, and is associated with the field: under its own heading (`layout.associate`), or in the field's own box of a
+matched, aligned, uncontested template whose box text equals it. Crop reads and the template's box text are evidence, never candidates.
+
+The primary is kept unless it is unsupported and exactly one other candidate is supported (`only_supported`). Otherwise the reason is
+`single_candidate`, `primary_supported`, `ambiguous` (two or more supported) or `none_supported`. A changed value is **always `review`**
+(`candidate_selected`) and confirms nothing else, so the selector can never add an auto field.
+
+| mode | responses | read trace |
+|---|---|---|
+| `off` (default, A, B, C) | unchanged | nothing |
+| `shadow` (`--template-config C_SHADOW`) | identical to `off` | `stages.selector`, `selector_reasons`, and candidates for contested fields |
+| `on` (`--template-config C_SELECT`) | the selected value, for review | as shadow |
+
+`scripts/trace_report.py` counts `post_template -> selector` transitions (all fields, blank labels, printed labels) and fills, false fills,
+erasures and changes. **Not measured:** the decision needs the DEV GPU run (C control against C_SHADOW and C_SELECT); no number here.

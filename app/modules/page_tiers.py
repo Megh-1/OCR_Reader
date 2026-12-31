@@ -23,7 +23,7 @@ from dataclasses import dataclass, field as dc_field
 from typing import Mapping, Optional, Sequence
 
 from app import config
-from app.modules import eligibility, label_rules, validators
+from app.modules import eligibility, label_rules, read_trace, validators
 from app.modules.field_extraction import FieldExtractionResult
 from app.modules.field_grounding import Association, PageLayout
 from app.modules.grounding import PageText
@@ -98,8 +98,10 @@ def tier_fields(
         printed = others.get(template_reader or "", {}) if scan is not None and scan.layer.source == "text_layer" else {}
         values, completed = label_rules.complete(template, values, printed)
         others = {name: label_rules.apply(template, vals) for name, vals in others.items()}
+    read_trace.stage("post_label_rules", values)
     before = _validate(template, values) if config.SECOND_READER_FALLBACK else None
     taken = _take_second_reader(template, values, others, [n for n in page_engines if n in others]) if config.SECOND_READER_FALLBACK else {}
+    read_trace.stage("post_fallback", values)
     if config.TEXT_LAYER_FORMATTING and scan is not None and scan.layer.source == "text_layer" and template_reader in others:
         box_text = {f.id: (others[template_reader].get(f.id) or "").strip() for f in template.fields}
         box_fails = _fails_own_rule(_validate(template, box_text))
@@ -107,6 +109,7 @@ def tier_fields(
             kind = validators.comparison_kind(getattr(f, "validator", None), getattr(f, "compare_as", "text"))
             if box_text[f.id] and box_text[f.id] != values[f.id] and f.id not in box_fails and validators.same_after_normalising(kind, box_text[f.id], values[f.id]):
                 values[f.id] = box_text[f.id]
+    read_trace.stage("post_template", values)
     contract_review = label_rules.review_reasons(template, values, page.layer or page.ocr)
     summary = _validate(template, values)
     rule_findings = {fid: list(r.reasons) for fid, r in summary.flagged.items()}

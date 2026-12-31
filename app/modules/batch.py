@@ -43,7 +43,7 @@ from app.config import (
     MAX_UPLOAD_BYTES,
 )
 from app.db import SessionLocal
-from app.modules import audit, page_pipeline
+from app.modules import audit, page_pipeline, read_trace
 from app.modules.auth import Principal, caller
 from app.job_queue import get_queue
 from app.models.batch import BatchDocumentRecord, BatchRecord
@@ -346,11 +346,13 @@ def process_batch_document(document_id: int) -> None:
         batch = session.get(BatchRecord, record.batch_id)
         type_hint, owner = batch.type_hint, batch.owner
         attempt = record.attempts
+        trace_document = (record.batch_id, record.position, attempt)
         session.commit()
 
     log.info("batch document %s: attempt %d", document_id, attempt)
     try:
-        _run(document_id, payload, filename, type_hint, owner)
+        with read_trace.document(*trace_document):
+            _run(document_id, payload, filename, type_hint, owner)
     except IngestionError as exc:
         # Permanent: return normally so RQ does not retry it.
         _finish(document_id, "failed", error=f"{exc.reason_code}: {exc}")
@@ -396,7 +398,10 @@ def _run(document_id: int, payload: bytes, filename: str, type_hint: Optional[st
 
     # Ingestion is deterministic, so page i of a retry is page i of the first attempt.
     for i in range(len(done), len(pages)):
-        done.append(process_page(pages[i], i, type_hint, text_layers[i], owner=owner).model_dump(mode="json"))
+        with read_trace.page(i):
+            page_result = process_page(pages[i], i, type_hint, text_layers[i], owner=owner)
+            read_trace.final(page_result)
+        done.append(page_result.model_dump(mode="json"))
         _save(document_id, {"filename": metadata.filename, "page_count": metadata.page_count, "pages": done})
 
     # Validate the assembled body against the response model the synchronous endpoint returns.

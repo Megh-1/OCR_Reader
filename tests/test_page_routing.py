@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import JSON, select
 
 from app import config
 from app.modules import batch, page_routing
@@ -177,9 +177,19 @@ def test_an_awb_number_in_any_printed_form_keeps_the_page(number):
     assert route.classification == "uncertain" and not route.skip_candidate
 
 
-def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):
+def test_an_unread_upload_has_no_result_so_reader_lookup_survives(client, redis_conn):  # noqa: F811
     batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
     with SessionLocal() as session:
         query = select(BatchDocumentRecord.result.is_(None)).where(BatchDocumentRecord.batch_id == batch_id)
         assert session.execute(query).scalar_one() is True  # SQL NULL, not the JSON value null
         reader_by_result(session)
+
+
+def test_a_json_null_result_left_by_older_code_does_not_break_reader_lookup(client, redis_conn):  # noqa: F811
+    batch_id = submit(client, image("packet.pdf")).json()["batch_id"]
+    with SessionLocal() as session:
+        record = session.scalars(select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id)).one()
+        record.result = JSON.NULL  # what the old upload path stored for every unread document
+        session.flush()
+        assert session.execute(select(BatchDocumentRecord.result.is_(None)).where(BatchDocumentRecord.id == record.id)).scalar_one() is False
+        reader_by_result(session)  # rolled back on exit, so no null row is left behind

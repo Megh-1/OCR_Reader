@@ -108,6 +108,15 @@ def legacy_audit(data):
             "legacy_test": len(ids["test"] & LEGACY)}
 
 
+def pool_digests(root):
+    """Every file at any depth, linked folders included. An unreadable folder or file raises instead of being skipped."""
+    def fail(error):
+        raise error
+
+    return {digest(Path(folder, name).read_bytes())
+            for folder, _, names in os.walk(root, onerror=fail, followlinks=True) for name in names}
+
+
 def check_files(root, role, expected):
     directory = root / role
     for m in read_json(directory / "manifest.json"):
@@ -153,7 +162,7 @@ def check_plan(data, plan, purpose, templates=None):
     require(registry["train"].keys() == training_ids(templates), "Training recipe changed")
     if purpose == "test":
         # A renamed legacy file has a fresh ID and need not be listed in the inventory: compare bytes with the pool itself.
-        pool = {digest(p.read_bytes()) for p in (data / "real_awb").glob("*/*") if p.is_file()}
+        pool = pool_digests(data / "real_awb")
         require(not any(pool & {r["sha256"], r["source_sha256"]} for r in plan["documents"]
                         if r["role"] in {"test", "calibration"}), "Legacy corpus is development-only")
         check_files(root, "dev", registry["dev"])

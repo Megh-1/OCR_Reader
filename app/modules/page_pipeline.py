@@ -249,7 +249,18 @@ def read_page_first(page_bytes: bytes, text_layer: Optional[TextLayer], matched_
     if selection is not None:
         for field in tiers.values():
             field.tier = "review"
+            if matched_template is None and schema.hints.sample_layout and not field.grounded:
+                # Agreement alone cannot recover a value outside the uploaded frame.
+                field.value = field.source_text = ""
+                field.engines = []
+                field.agreed = field.association = None
+                field.reasons.append("missing_source")
             field.reasons.append("template_no_match" if matched_template is None else "selected_field")
+    elif schema.hints.sample_layout in ("upper", "lower", "crop"):
+        for field in tiers.values():
+            if field.tier == "auto":
+                field.tier = "spot_check"
+                field.reasons.append("cropped_layout")
     return PageFirstRead(
         template=schema, matched=matched_template is not None, tiers=tiers, summary=build_summary(tiers), primary_engine=primary.engine,
         engines_used=[r.engine for r in reads], crop_fields=crop.fields if crop else None,

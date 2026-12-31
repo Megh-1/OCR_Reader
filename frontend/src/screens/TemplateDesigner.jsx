@@ -96,6 +96,7 @@ export default function TemplateDesigner() {
 
   const [mode, setModeState] = useState(null); // null | 'field' | 'anchor'
   const [boxes, setBoxes] = useState([]);
+  const [sampleLayout, setSampleLayout] = useState('');
   const [hintOnly, setHintOnly] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [readout, setReadout] = useState(null);
@@ -221,6 +222,15 @@ export default function TemplateDesigner() {
     rectsRef.current = new Map();
     labelsRef.current = new Map();
     setBoxes([]);
+    setSampleLayout('');
+    setHintOnly(false);
+    hintsRef.current = null;
+    setTemplateId('');
+    setLoaded(null);
+    setVersions([]);
+    setSave({ status: 'idle' });
+    setPart(null);
+    setPartNote('');
     setChecks([]); // they name fields of the template that was on the old image
     setMinAnchors('');
     landmarksRef.current = []; // and these are positions on it
@@ -276,6 +286,7 @@ export default function TemplateDesigner() {
       }
       canvas.requestRenderAll();
       hintsRef.current = template.hints ?? null;
+      setSampleLayout(template.hints?.sample_layout ?? '');
       setChecks(template.checks ?? []);
       landmarksRef.current = template.landmarks ?? [];
       setHintOnly(Boolean(template.hints?.hint_only));
@@ -469,7 +480,8 @@ export default function TemplateDesigner() {
   const isPart = Boolean(hintsRef.current?.is_part);
   // a part-template left to automatic detection must be recognisable by more than one printed label
   const partNeedsAnchors = isPart && !hintOnly && anchors.length < 2;
-  const canSave = imageReady && anchors.length >= 1 && blankAnchors === 0 && fields.length >= 1 && templateId.trim().length > 0 && !partNeedsAnchors;
+  const sampleNeedsAnchors = Boolean(sampleLayout) && anchors.length < 2;
+  const canSave = imageReady && anchors.length >= 1 && blankAnchors === 0 && fields.length >= 1 && templateId.trim().length > 0 && !partNeedsAnchors && !sampleNeedsAnchors;
 
 
   // A part-template: a NEW, independent template made from some of this one's fields. It does not refer back to the
@@ -543,10 +555,16 @@ export default function TemplateDesigner() {
 
   async function handleSave() {
     const image = imageRef.current;
-    const hints = hintsRef.current || hintOnly || minAnchors ? { ...(hintsRef.current ?? {}), hint_only: hintOnly, min_anchors_matching: minAnchors && Number(minAnchors) < anchors.length ? Number(minAnchors) : null } : null;
+    const hints = {
+      ...hintsRef.current,
+      hint_only: hintOnly,
+      min_anchors_matching: minAnchors && Number(minAnchors) < anchors.length ? Number(minAnchors) : null,
+      sample_layout: sampleLayout || null,
+      sample_aspect_ratio: sampleLayout ? (hintsRef.current?.sample_aspect_ratio ?? image.width / image.height) : null,
+    };
     const payload = {
       template_id: templateId.trim(), anchors: [], fields: [], checks, landmarks: landmarksRef.current,
-      ...(hints ? { hints } : {}),
+      hints,
     };
     for (const b of boxes) {
       const rect = rectsRef.current.get(b.id);
@@ -637,7 +655,6 @@ export default function TemplateDesigner() {
                 if (!file) return;
                 const url = URL.createObjectURL(file);
                 uploadedUrlRef.current = url;
-                hintsRef.current = null;
                 switchImage(url);
                 e.target.value = '';
               }}
@@ -704,8 +721,23 @@ export default function TemplateDesigner() {
           </div>
         </section>
 
-        <aside aria-label="Template settings" className="flex min-h-0 flex-col border-l border-border bg-surface">
+        <aside aria-label="Template settings" className="flex min-h-0 flex-col overflow-y-auto border-l border-border bg-surface">
           <div className="flex flex-col gap-3 border-b border-border p-4">
+            <Label>
+              Sample layout
+              <NativeSelect value={sampleLayout} onChange={(e) => setSampleLayout(e.target.value)}>
+                <option value="">Standard anchor matching</option>
+                <option value="full">Full page</option>
+                <option value="upper">Upper half</option>
+                <option value="lower">Lower half</option>
+                <option value="crop">Other crop</option>
+              </NativeSelect>
+            </Label>
+            {sampleLayout && (
+              <p className="text-xs text-foreground-secondary">
+                Upload the actual layout under a separate name. Draw one printed anchor near the top and another near the bottom, at least 30% of the sample height apart.
+              </p>
+            )}
             <div className="flex items-end gap-2">
               <Label className="flex-1">
                 Template name
@@ -727,6 +759,11 @@ export default function TemplateDesigner() {
               )}
             </div>
             {preview?.status === 'error' && <p className="text-xs text-danger">{preview.messages?.join(' ')}</p>}
+            {preview?.status === 'done' && (
+              <p className="text-xs text-foreground-secondary">
+                Preview shows possible overflow. With digital-only growth, scans use the drawn boxes.
+              </p>
+            )}
             {preview?.status === 'done' && (
               <ul aria-label="What each field reads on the sample" className="flex max-h-48 flex-col gap-1 overflow-y-auto text-xs">
                 {Object.entries(preview.fields).map(([fid, f]) => (
@@ -837,7 +874,7 @@ export default function TemplateDesigner() {
             )}
             {!canSave && save.status !== 'error' && save.status !== 'saved' && (
               <p className="text-xs text-foreground-secondary">
-                {anchors.length < 1 ? 'Add at least one anchor. ' : ''}
+                {sampleNeedsAnchors ? 'Add two separated anchors. ' : anchors.length < 1 ? 'Add at least one anchor. ' : ''}
                 {blankAnchors > 0 ? 'Every anchor needs its printed text (Anchors tab). ' : ''}
                 {fields.length < 1 ? 'Add at least one field. ' : ''}
                 {!templateId.trim() ? 'Give the template a name. ' : ''}
@@ -868,7 +905,7 @@ export default function TemplateDesigner() {
             ))}
           </div>
 
-          <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          <div role="tabpanel" className="scroll-thin min-h-52 flex-1 overflow-y-auto">
             {tab === 'fields' &&
               (fields.length === 0 ? (
                 <PanelHint>Choose the Field tool (F) and drag over a value on the document. Each box becomes one extracted field.</PanelHint>

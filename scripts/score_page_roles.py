@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HUMAN_ROLES = ("awb", "continuation", "attachment")
-ROUTER_ROLES = ("awb", "continuation", "attachment", "uncertain")
+ROUTER_ROLES = ("awb", "continuation", "attachment", "uncertain", "not_routed")
+# The app routes only packets of more than one page (app/modules/batch.py): a one-page document is always read and has no routing record.
+NOT_ROUTED = "not_routed"
 MUST_READ = ("awb", "continuation")  # a skip here loses part of a bill
 
 
@@ -75,6 +77,9 @@ def load_routing(path: Path) -> dict[tuple[str, int], RoutedPage]:
             raise ValueError(f"document {doc_id}: routing pages are not 0..n-1 in order ({len(doc_pages)} pages)")
         for p in doc_pages:
             cls = p.get("classification")
+            if len(doc_pages) == 1 and cls is None and p.get("skip_candidate") is None:
+                pages[(doc, 0)] = RoutedPage(NOT_ROUTED, False)  # read in full, never a skip candidate
+                continue
             if cls not in ROUTER_ROLES:
                 raise ValueError(f"document {doc_id} page {p['index']}: no routing classification (was the pass run with PAGE_ROUTING=shadow?)")
             # A missing flag must not read as "not skipped": that would hide a missed bill.

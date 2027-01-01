@@ -8,6 +8,7 @@ that the other pipeline tests use apply to it. A real Redis server has not been 
 
 import io
 import re
+from datetime import timedelta
 from unittest.mock import Mock
 
 import fakeredis
@@ -432,9 +433,79 @@ def test_a_document_whose_job_can_still_run_is_left_alone(client, redis_conn, na
     assert doc["status"] == "processing" and doc["error"] is None
 
 
+def _abandon(redis_conn, document_id, *, retries_left):
+    """What RQ's abandoned-job cleanup does after a work-horse is killed: the job's execution expires in the started
+    registry and the cleanup retries it (if retries are left) or moves it to failed."""
+    import time
+
+    from rq.executions import Execution
+    from rq.registry import StartedJobRegistry
+
+    queue = job_queue.get_queue()
+    job = _job(redis_conn, document_id)
+    queue.remove(job)  # a worker took it
+    job.retries_left = retries_left
+    job.save()
+    job.set_status("started")
+    with redis_conn.pipeline() as pipe:
+        Execution.create(job, 1, pipe)
+        pipe.execute()
+    StartedJobRegistry(queue=queue).cleanup(timestamp=time.time() + 10_000)
+
+
+def test_an_abandoned_job_on_its_last_attempt_fails_its_document(client, redis_conn, name_template):
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=BATCH_MAX_RETRIES + 1)
+    _abandon(redis_conn, document_id, retries_left=0)
+
+    doc = status(client, batch_id)["documents"][0]
+
+    assert doc["status"] == "failed" and doc["error"].startswith("worker_lost: the job ended failed")
+
+
+def test_an_abandoned_job_with_retries_left_is_left_to_rq(client, redis_conn, name_template, monkeypatch):
+    ocr_reads_a_name(monkeypatch)
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=1)
+    _abandon(redis_conn, document_id, retries_left=1)
+
+    assert status(client, batch_id)["documents"][0]["status"] == "processing"  # RQ queued it again itself
+    run_worker(redis_conn)
+
+    doc = status(client, batch_id)["documents"][0]
+    assert doc["status"] == "completed" and doc["attempts"] == 2
+
+
+def test_a_queued_document_with_a_stale_ended_job_is_run_not_failed(client, redis_conn, name_template, monkeypatch):
+    """A restore resets unfinished rows to "queued" while Redis may still hold the old failed job."""
+    from rq.job import JobStatus
+
+    ocr_reads_a_name(monkeypatch)
+    batch_id, document_id = _stranded(client, name_template, status="queued", attempts=1)
+    _job(redis_conn, document_id).set_status(JobStatus.FAILED)
+
+    assert status(client, batch_id)["documents"][0]["status"] == "queued"
+    run_worker(redis_conn)
+
+    assert status(client, batch_id)["documents"][0]["status"] == "completed"
+
+
+def test_a_recent_processing_document_whose_job_vanished_is_left_alone(client, redis_conn, name_template):
+    """Redis forgetting a job does not mean its work-horse died: queuing it again could run the same pages twice."""
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=1)
+    with SessionLocal() as session:
+        session.get(BatchDocumentRecord, document_id).started_at = batch._now()
+        session.commit()
+    _job(redis_conn, document_id).delete()
+
+    assert status(client, batch_id)["documents"][0]["status"] == "processing"
+
+
 def test_a_document_whose_job_vanished_is_queued_again_and_completes(client, redis_conn, name_template, monkeypatch):
     ocr_reads_a_name(monkeypatch)
     batch_id, document_id = _stranded(client, name_template, status="processing", attempts=1)
+    with SessionLocal() as session:  # started longer ago than any attempt can run
+        record = session.get(BatchDocumentRecord, document_id)
+        record.started_at = batch._now() - batch._max_job_lifetime() - timedelta(seconds=1)
+        session.commit()
     _job(redis_conn, document_id).delete()  # Redis lost it
 
     assert status(client, batch_id)["documents"][0]["status"] == "queued"

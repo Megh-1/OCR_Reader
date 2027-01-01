@@ -8,6 +8,8 @@ is a missed bill: any one of them means skipping must stay off (docs/approval-po
 
 routing.json: {doc_id: [{"index": int, "classification": str, "skip_candidate": bool, ...}, ...]}, as the Day 6 notebook writes it
 (routing_shadow.json). The report holds counts plus the (doc_id, page_index) of each missed page: no value read from any page.
+
+Exit code: 0 no bill page would be skipped, 1 at least one would, 2 the inputs could not be scored (nothing is concluded).
 """
 from __future__ import annotations
 
@@ -31,19 +33,28 @@ class RoutedPage:
 
 
 def _doc_key(raw: str) -> str:
-    """Spreadsheets drop leading zeros ("01" -> "1"): compare ids as two-digit strings when they are numbers."""
+    """Spreadsheets drop leading zeros ("01" -> "1", "001" -> "1"): compare numeric ids without them, padded to two digits."""
     raw = raw.strip()
-    return raw.zfill(2) if raw.isdigit() else raw
+    return raw.lstrip("0").zfill(2) if raw.isdecimal() else raw
 
 
 def load_roles(path: Path) -> dict[tuple[str, int], str]:
     roles: dict[tuple[str, int], str] = {}
     with path.open(encoding="utf-8-sig", newline="") as fh:
-        for n, row in enumerate(csv.DictReader(fh), start=2):
-            role = (row.get("role") or "").strip().lower()
+        reader = csv.DictReader(fh)
+        if not {"doc_id", "page_index", "role"} <= set(reader.fieldnames or ()):
+            raise ValueError(f"{path.name}: the header must name doc_id, page_index and role")
+        for n, row in enumerate(reader, start=2):
+            if not any(row.values()):  # spreadsheets leave ",,," rows at the end
+                continue
+            doc_id, index = (row["doc_id"] or "").strip(), (row["page_index"] or "").strip()
+            role = (row["role"] or "").strip().lower()
+            # Cell contents are never echoed: a shifted column could put page text in any of them.
             if role not in HUMAN_ROLES:
-                raise ValueError(f"{path.name} line {n}: role must be one of {HUMAN_ROLES}, got {role!r}")
-            key = (_doc_key(row["doc_id"]), int(row["page_index"]))
+                raise ValueError(f"{path.name} line {n}: role must be one of {HUMAN_ROLES}")
+            if not doc_id or not index.isdecimal():
+                raise ValueError(f"{path.name} line {n}: doc_id is empty or page_index is not a whole number")
+            key = (_doc_key(doc_id), int(index))
             if key in roles:
                 raise ValueError(f"{path.name} line {n}: page {key} is listed twice")
             roles[key] = role
@@ -53,20 +64,30 @@ def load_roles(path: Path) -> dict[tuple[str, int], str]:
 def load_routing(path: Path) -> dict[tuple[str, int], RoutedPage]:
     data = json.loads(path.read_text(encoding="utf-8"))
     pages: dict[tuple[str, int], RoutedPage] = {}
+    seen: set[str] = set()
     for doc_id, doc_pages in data.items():
+        # Two spellings of one id would overwrite each other, and a skip would vanish with the first.
+        if (doc := _doc_key(doc_id)) in seen:
+            raise ValueError(f"document {doc}: appears twice in the routing file under different spellings")
+        seen.add(doc)
         indexes = [p["index"] for p in doc_pages]
-        if indexes != list(range(len(doc_pages))):
+        if not doc_pages or indexes != list(range(len(doc_pages))):
             raise ValueError(f"document {doc_id}: routing pages are not 0..n-1 in order ({len(doc_pages)} pages)")
         for p in doc_pages:
             cls = p.get("classification")
             if cls not in ROUTER_ROLES:
                 raise ValueError(f"document {doc_id} page {p['index']}: no routing classification (was the pass run with PAGE_ROUTING=shadow?)")
-            pages[(_doc_key(doc_id), p["index"])] = RoutedPage(cls, bool(p.get("skip_candidate")))
+            # A missing flag must not read as "not skipped": that would hide a missed bill.
+            if not isinstance(skip := p.get("skip_candidate"), bool):
+                raise TypeError(f"document {doc_id} page {p['index']}: skip_candidate is missing or not true/false")
+            pages[(doc, p["index"])] = RoutedPage(cls, skip)
     return pages
 
 
 def score(roles: dict[tuple[str, int], str], routed: dict[tuple[str, int], RoutedPage], kinds: dict[str, str] | None = None) -> dict:
     # Coverage must be exact both ways: a page without a human role, or a labelled page routing never saw, makes every count wrong.
+    if not routed:
+        raise ValueError("the routing pass has no pages: nothing was scored")
     if unlabelled := sorted(set(routed) - set(roles)):
         raise ValueError(f"{len(unlabelled)} routed pages have no human role, first {unlabelled[0]}")
     if unrouted := sorted(set(roles) - set(routed)):
@@ -96,8 +117,12 @@ def score(roles: dict[tuple[str, int], str], routed: dict[tuple[str, int], Route
     keys = sorted(roles)
     report = {"all": block(keys)}
     if kinds:
-        if missing := sorted({d for d, _ in keys} - set(kinds)):
+        docs = {d for d, _ in keys}
+        if missing := sorted(docs - set(kinds)):
             raise ValueError(f"no input kind for documents {missing}")
+        # A document absent from both routing and labels passes the page check above; only the manifest can show it.
+        if absent := sorted(set(kinds) - docs):
+            raise ValueError(f"manifest documents with no routed or labelled page: {absent}")
         for kind in sorted(set(kinds.values())):
             report[kind] = block([k for k in keys if kinds[k[0]] == kind])
     report["missed_pages"] = [{"doc_id": d, "page_index": i, "human_role": roles[(d, i)]}
@@ -113,15 +138,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--manifest", type=Path, help="manifest.json with doc_id and kind, for digital/scan blocks")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
-    kinds = None
-    if args.manifest:
-        kinds = {_doc_key(m["doc_id"]): m["kind"] for m in json.loads(args.manifest.read_text(encoding="utf-8"))}
-    report = score(load_roles(args.roles), load_routing(args.routing), kinds)
-    text = json.dumps(report, indent=1)
-    if args.out:
-        args.out.write_text(text + "\n", encoding="utf-8")
-    print(text)
-    return 0 if report["skipping_safe"] else 1  # non-zero: at least one bill page would have been skipped
+    try:
+        kinds = None
+        if args.manifest:
+            manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+            kinds = {_doc_key(m["doc_id"]): m["kind"] for m in manifest}
+        report = score(load_roles(args.roles), load_routing(args.routing), kinds)
+        text = json.dumps(report, indent=1)
+        print(text)
+        if args.out:
+            args.out.write_text(text + "\n", encoding="utf-8")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        # An uncaught error would exit 1, the same code as a missed bill.
+        print(f"cannot score ({type(exc).__name__}): {exc}", file=sys.stderr)
+        return 2
+    return 0 if report["skipping_safe"] else 1  # 1: at least one bill page would have been skipped
 
 
 if __name__ == "__main__":

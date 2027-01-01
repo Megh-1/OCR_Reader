@@ -80,3 +80,4 @@ One cold pass with routing in shadow. Every page is still read, and the routing 
 ## Tests
 
 - **Focused list:** the V14 focused pytest list passed on a disposable test database, plus `test_candidate_selector.py`, `test_crop_reread.py` and `test_read_trace.py`: 292 passed.
+- **Full suite on integration:** 1578 passed, 45 skipped.

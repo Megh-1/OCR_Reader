@@ -87,7 +87,9 @@ export default function ReviewQueue({ param, onQueueChange }) {
   const [loadState, setLoadState] = useState('loading');
   const [selectedId, setSelectedId] = useState(null);
   const [filter, setFilter] = useState('all');
-  const [view, setView] = useState('grouped'); // grouped | one - one by one is the slow way, so it is not the default
+  // Day 7 timed review (local only): ?results=2,1,17 lists only those page results, in that order, one by one.
+  const onlyResults = useMemo(() => (new URLSearchParams(window.location.search).get('results') ?? '').split(',').filter(Boolean), []);
+  const [view, setView] = useState(onlyResults.length ? 'one' : 'grouped'); // grouped | one - one by one is the slow way, so it is not the default
   const [resultsById, setResultsById] = useState({});
   const [tally, setTally] = useState({ accepted: 0, corrected: 0 });
   const fetched = useRef(new Set());
@@ -151,7 +153,11 @@ export default function ReviewQueue({ param, onQueueChange }) {
     }
   }, [entries]);
 
-  const sorted = useMemo(() => [...entries].sort((a, b) => urgency(a) - urgency(b) || a.id - b.id), [entries]);
+  const sorted = useMemo(() => {
+    if (!onlyResults.length) return [...entries].sort((a, b) => urgency(a) - urgency(b) || a.id - b.id);
+    const rank = (e) => onlyResults.indexOf(String(e.payload.extraction_result_id));
+    return entries.filter((e) => rank(e) >= 0).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+  }, [entries, onlyResults]);
   const visible = useMemo(
     () => sorted.filter((e) => filter === 'all' || tierOf(e) === filter || (filter === 'review' && tierOf(e) === 'template')),
     [sorted, filter],

@@ -9,7 +9,7 @@ from redis.exceptions import RedisError
 from app import config
 from app.modules import audit, auth
 
-from app.modules.batch import requeue_stranded
+from app.modules.batch import recover_lost, requeue_stranded
 from app.modules.batch import router as batch_router
 from app.modules.client_api import router as client_api_router
 from app.modules.export import router as export_router
@@ -40,6 +40,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Never blocks start-up: with Redis down they stay "queued" and the next start (or a keyed retry) queues them.
     try:
         requeue_stranded()
+        recover_lost()  # documents whose worker died on their last attempt
     except RedisError as exc:
         logging.getLogger(__name__).warning("could not check for stranded documents at start-up: %s", exc)
     yield

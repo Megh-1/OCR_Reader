@@ -373,3 +373,104 @@ def test_status_summarises_where_the_pages_went(client):
         session.commit()
     body = client.get(f"/documents/batch/{batch_id}/status").json()
     assert body["summary"] == {"pages": 3, "by_template": {"whole_form": 1, "part_form": 1}, "unmatched": {"no_match": 1}, "engines_down": {}}
+
+
+# ------------------------------------------------------------------------- a worker that dies mid-job
+
+
+def _stranded(client, name_template, *, status, attempts):
+    """A submitted document left as a dead worker leaves it: the row says `status`, its RQ job is still there."""
+    batch_id = submit(client, image(), type_hint=name_template).json()["batch_id"]
+    with SessionLocal() as session:
+        record = session.scalars(select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id)).one()
+        record.status, record.attempts = status, attempts
+        session.commit()
+        return batch_id, record.id
+
+
+def _job(redis_conn, document_id):
+    from rq.job import Job
+
+    return Job.fetch(batch._job_id(document_id), connection=redis_conn)
+
+
+def test_a_document_whose_worker_died_on_the_last_attempt_is_failed_and_the_batch_finishes(client, redis_conn, name_template):
+    from rq.job import JobStatus
+
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=BATCH_MAX_RETRIES + 1)
+    _job(redis_conn, document_id).set_status(JobStatus.FAILED)  # what RQ does when it gives up on a lost work-horse
+
+    body = status(client, batch_id)
+
+    doc = body["documents"][0]
+    assert doc["status"] == "failed" and doc["error"].startswith("worker_lost: the job ended failed")
+    assert doc["finished_at"] is not None
+    assert body["status"] == "failed"  # no longer "processing" forever
+    with SessionLocal() as session:
+        assert session.get(BatchDocumentRecord, document_id).payload is None  # terminal: the upload is dropped
+
+
+@pytest.mark.parametrize("job_state", ["stopped", "canceled"])
+def test_a_stopped_or_cancelled_job_also_settles_its_document(client, redis_conn, name_template, job_state):
+    from rq.job import JobStatus
+
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=1)
+    _job(redis_conn, document_id).set_status(JobStatus(job_state))
+
+    assert status(client, batch_id)["documents"][0]["status"] == "failed"
+
+
+@pytest.mark.parametrize("job_state", ["queued", "started", "scheduled"])
+def test_a_document_whose_job_can_still_run_is_left_alone(client, redis_conn, name_template, job_state):
+    from rq.job import JobStatus
+
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=1)
+    _job(redis_conn, document_id).set_status(JobStatus(job_state))
+
+    doc = status(client, batch_id)["documents"][0]
+
+    assert doc["status"] == "processing" and doc["error"] is None
+
+
+def test_a_document_whose_job_vanished_is_queued_again_and_completes(client, redis_conn, name_template, monkeypatch):
+    ocr_reads_a_name(monkeypatch)
+    batch_id, document_id = _stranded(client, name_template, status="processing", attempts=1)
+    _job(redis_conn, document_id).delete()  # Redis lost it
+
+    assert status(client, batch_id)["documents"][0]["status"] == "queued"
+    run_worker(redis_conn)
+
+    doc = status(client, batch_id)["documents"][0]
+    assert doc["status"] == "completed" and doc["attempts"] == 2
+
+
+def test_a_document_whose_job_vanished_after_its_last_attempt_is_failed(client, redis_conn, name_template):
+    batch_id, document_id = _stranded(client, name_template, status="retrying", attempts=BATCH_MAX_RETRIES + 1)
+    _job(redis_conn, document_id).delete()
+
+    doc = status(client, batch_id)["documents"][0]
+
+    assert doc["status"] == "failed" and doc["error"].startswith("worker_lost: the job is gone")
+    assert job_queue.get_queue().count == 0  # not queued for a further attempt
+
+
+def test_the_start_up_sweep_settles_every_batch(client, redis_conn, name_template):
+    from rq.job import JobStatus
+
+    _, first = _stranded(client, name_template, status="processing", attempts=BATCH_MAX_RETRIES + 1)
+    _, second = _stranded(client, name_template, status="processing", attempts=1)
+    _job(redis_conn, first).set_status(JobStatus.FAILED)
+
+    assert batch.recover_lost() >= 1  # the shared test database may hold other tests' pending rows
+    with SessionLocal() as session:
+        assert session.get(BatchDocumentRecord, first).status == "failed"
+        assert session.get(BatchDocumentRecord, second).status == "processing"  # its job is still queued
+
+
+def test_a_status_read_with_redis_down_reports_the_rows_as_they_stand(client, redis_conn, name_template):
+    batch_id, _ = _stranded(client, name_template, status="processing", attempts=1)
+    job_queue.set_connection(Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.5))  # nothing listens there
+
+    doc = status(client, batch_id)["documents"][0]
+
+    assert doc["status"] == "processing"

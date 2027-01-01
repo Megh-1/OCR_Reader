@@ -26,14 +26,16 @@ from __future__ import annotations
 import logging
 import uuid
 from time import perf_counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from redis import Redis
 from redis.exceptions import RedisError
 from rq import Retry, get_current_job
-from rq.job import Job
-from sqlalchemy import select
+from rq.exceptions import NoSuchJobError
+from rq.job import Job, JobStatus
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import (
@@ -238,6 +240,92 @@ def requeue_stranded() -> int:
     return requeued
 
 
+# RQ states in which a job will never run again. A document whose job reached one of these while the row is still
+# pending lost its outcome: the job function records "retrying"/"failed" itself, so it did not get to run that code.
+_ENDED_JOB_STATES = (JobStatus.FAILED, JobStatus.STOPPED, JobStatus.CANCELED)
+
+
+def _max_job_lifetime() -> timedelta:
+    """The longest a document's job can run from its first start: every attempt hitting the timeout, plus every retry wait.
+    RQ kills a work-horse at BATCH_JOB_TIMEOUT, so past this no attempt can still be running, whatever Redis says."""
+    waits = list(BATCH_RETRY_INTERVALS)[:BATCH_MAX_RETRIES]
+    waits += [waits[-1] if waits else 0] * (BATCH_MAX_RETRIES - len(waits))  # RQ repeats the last interval
+    return timedelta(seconds=BATCH_JOB_TIMEOUT * (BATCH_MAX_RETRIES + 1) + sum(waits) + 60)
+
+
+def recover_lost(batch_id: str | None = None) -> int:
+    """
+    Settles pending documents whose job can no longer report. Returns how many it changed. Raises RedisError.
+
+    A worker that dies mid-job (OOM kill, docker kill, host crash) never reaches the job's own error handling, so the row
+    stays "processing". RQ then retries the job or, on the last attempt, marks it failed; in that case nothing would ever
+    move the row again and the batch would never finish. This sweep closes that gap:
+      * "queued" whose job ended or is gone (a restore or reset left a stale job, or none): queued afresh;
+      * "processing"/"retrying" whose job ended (failed, stopped, cancelled): failed, with a worker_lost error;
+      * "retrying" with no job, or "processing" with no job and first started longer ago than any attempt can run (Redis
+        lost the job): queued again while attempts remain, else failed. A younger "processing" row may still have a live
+        work-horse even though Redis forgot the job, so it is left alone rather than risk a second run of the same pages;
+      * a job that is waiting, scheduled or running: left alone.
+    Reads every job in one round trip without locks, then re-checks only the candidates under the row lock (as
+    ensure_queued does). Run at API start and on each status read of a batch that still has pending documents.
+    """
+    with SessionLocal() as session:
+        query = select(BatchDocumentRecord.id).where(BatchDocumentRecord.status.in_(PENDING))
+        if batch_id is not None:
+            query = query.where(BatchDocumentRecord.batch_id == batch_id)
+        ids = list(session.scalars(query).all())
+    if not ids:
+        return 0
+    connection = get_queue().connection
+    jobs = Job.fetch_many([_job_id(i) for i in ids], connection=connection)
+    # Only a job that is missing or ended can need anything; the common case (all live) stops here.
+    candidates = [i for i, job in zip(ids, jobs) if job is None or job.get_status(refresh=False) in _ENDED_JOB_STATES]
+    changed = sum(_recover_one(document_id, connection) for document_id in candidates)
+    if changed:
+        log.warning("settled %d batch document(s) whose job had stopped without recording an outcome", changed)
+    return changed
+
+
+def _recover_one(document_id: int, connection: Redis) -> bool:
+    requeue = False
+    with SessionLocal() as session:
+        record = session.scalars(
+            select(BatchDocumentRecord).where(BatchDocumentRecord.id == document_id).with_for_update()
+        ).one_or_none()
+        if record is None or record.status not in PENDING:
+            return False
+        try:
+            job: Job | None = Job.fetch(_job_id(document_id), connection=connection)
+            state = job.get_status(refresh=False)
+        except NoSuchJobError:
+            job, state = None, None
+        if job is not None and state not in _ENDED_JOB_STATES:
+            return False  # it came back to life between the first look and the lock: its own code records the outcome
+
+        if record.status == "queued":
+            requeue = True  # never started under this job: run it, whatever a stale job says
+        elif job is not None:
+            error = f"worker_lost: the job ended {state.value} without recording an outcome (attempt {record.attempts})"
+        elif record.status == "processing" and (record.started_at is None or _now() - record.started_at < _max_job_lifetime()):
+            return False  # Redis forgot the job, but a work-horse may still be on it
+        elif record.attempts <= BATCH_MAX_RETRIES:
+            requeue = True  # attempts left (RQ allows 1 + BATCH_MAX_RETRIES); finished pages are kept, so it resumes
+        else:
+            error = f"worker_lost: the job is gone and all {record.attempts} attempts were used"
+
+        if requeue:
+            if job is not None:
+                job.delete()  # a stale ended job would make ensure_queued think it is already queued
+            record.status = "queued"
+        else:
+            record.status, record.error = "failed", error
+            record.finished_at, record.payload = _now(), None
+        session.commit()
+    if requeue:
+        ensure_queued(document_id)  # takes the row lock again; safe against a concurrent caller
+    return True
+
+
 def enqueue_uploads(uploads: list[tuple[str, bytes]], type_hint: Optional[str], principal: Principal, route: str,
                     *, read_all_pages: bool = False) -> str:
     """
@@ -307,6 +395,20 @@ def batch_status(batch_id: str, principal: Principal = Depends(caller)) -> Batch
     with SessionLocal() as session:
         batch = session.get(BatchRecord, batch_id)
         if batch is None or not principal.may_see(batch.owner):
+            raise HTTPException(status_code=404, detail=f"No batch found for id {batch_id}")
+        pending = session.scalar(
+            select(func.count()).where(BatchDocumentRecord.batch_id == batch_id, BatchDocumentRecord.status.in_(PENDING))
+        )
+    if pending:
+        # Settle documents whose worker died, so a poll sees the batch finish. Done with no session held (recover_lost opens
+        # its own), and a status read must not fail because Redis is down: the rows are then reported as they stand.
+        try:
+            recover_lost(batch_id)
+        except RedisError as exc:
+            log.warning("could not check batch %s for lost jobs: %s", batch_id, exc)
+    with SessionLocal() as session:
+        batch = session.get(BatchRecord, batch_id)
+        if batch is None:  # deleted between the two reads
             raise HTTPException(status_code=404, detail=f"No batch found for id {batch_id}")
         records = session.scalars(
             select(BatchDocumentRecord).where(BatchDocumentRecord.batch_id == batch_id).order_by(BatchDocumentRecord.position)
